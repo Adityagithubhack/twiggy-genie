@@ -1,0 +1,42 @@
+# Build plan — Twiggy Genie (21–25 Dec)
+
+Brief: "Twiggy Genie: order food from any AI assistant, over MCP".
+Deadline: portal 27 Dec 11:59pm IST (rules page says 26 Dec) — target
+submit-ready 24 Dec, submit 25 Dec, buffer after. Commits spread across days
+with real timestamps; each day's work is understood and explainable.
+
+## Day 1 — Mon 21 Dec: scaffold + DB + Commerce API ✅ (today)
+- [x] Next.js (TS, App Router) scaffold, exact-path rewrites, .env.example
+- [x] Postgres schema (`db/schema.sql`), dataset copied to `data/` (ids kept exactly)
+- [x] Seed script: 120 restaurants, 3,000 dishes, demo users (scrypt hashes)
+- [x] Auth: email+password login, HMAC bearer tokens, per-user isolation
+- [x] Commerce API: search/filters/pagination, menu (veg filter, search),
+      cart (single-restaurant rule), orders, status simulator + ETA
+- [x] Structured errors (`{error:{code,message,hint}}`), closed-restaurant refusal
+- Verified locally with tests against in-memory Postgres (pg-mem) + real dataset;
+  test suite itself is committed on Day 3.
+
+## Day 2 — Tue 22 Dec: MCP server + Genie chat
+- [ ] `lib/tools.ts`: 6 exact MCP tools over the commerce core
+- [ ] `POST /mcp`: Streamable HTTP JSON-RPC (initialize, tools/list, tools/call), bearer auth
+- [ ] Genie chat UI: streaming replies, visible tool calls, live cart panel, suggested prompts
+- [ ] Chat agent: Gemini function-calling when `LLM_API_KEY` set, deterministic
+      tool-calling fallback otherwise; confirm-before-order enforced in code
+- Drafts prepared 21 Dec in `../twiggy-genie-drafts/` — review, understand, then commit.
+
+## Day 3 — Wed 23 Dec: hardening, tests, eval, injection defence
+- [ ] Commit test suite (commerce, MCP, chat, cross-user isolation, simulator)
+- [ ] Eval script over `data/intents.json` (40 intents, per-profile users), fix failures
+- [ ] Prompt-injection defence verified (descriptions are data, never instructions)
+- [ ] Lint + typecheck + build clean
+
+## Day 4 — Thu 24 Dec: deploy polish + docs, submit-ready
+- [ ] Deploy to Vercel + Neon Postgres, seed production DB, incognito test
+- [ ] README final (setup, demo logins, MCP connection instructions, AI-usage log)
+- [ ] ARCHITECTURE.md final (diagram, data model, trade-offs)
+- [ ] Live link + repo public, no secrets, feature checklist honest
+
+## Day 5 — Fri 25 Dec: buffer, submit, walkthrough rehearsal
+- [ ] Final checks, submit repo + live link + 3-line summary
+- [ ] Rehearse 20-min walkthrough (architecture, money, auth isolation, injection defence)
+- [ ] Keep live link up until 31 Jan

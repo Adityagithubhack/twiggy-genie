@@ -1,0 +1,62 @@
+import { Pool, type QueryResultRow } from "pg";
+
+/**
+ * Single shared Postgres pool (plain SQL via `pg`, no ORM — every query in this
+ * codebase is visible and explainable, which matters for the walkthrough).
+ *
+ * If DATABASE_URL is not set the app still builds and renders; API routes
+ * return a structured 503 "database_not_configured" instead of crashing.
+ */
+let pool: Pool | null = null;
+
+export class DbNotConfiguredError extends Error {
+  constructor() {
+    super("DATABASE_URL is not configured");
+    this.name = "DbNotConfiguredError";
+  }
+}
+
+export function isDbConfigured(): boolean {
+  return Boolean(process.env.DATABASE_URL);
+}
+
+function getPool(): Pool {
+  if (pool) return pool;
+  if (!process.env.DATABASE_URL) throw new DbNotConfiguredError();
+  {
+    pool = new Pool({
+      connectionString: process.env.DATABASE_URL,
+      // Neon (and most hosted Postgres) require TLS; local Postgres usually doesn't.
+      ssl: /localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL)
+        ? undefined
+        : { rejectUnauthorized: false },
+      max: 5,
+    });
+  }
+  return pool;
+}
+
+/**
+ * Test hook: swap in a pg-compatible pool (tests use pg-mem, an in-memory
+ * Postgres, because CI/dev machines may not have a real Postgres; production
+ * always uses the real `pg` Pool above with DATABASE_URL).
+ */
+export function __setPoolForTests(testPool: Pool | null): void {
+  pool = testPool;
+}
+
+export async function query<T extends QueryResultRow = QueryResultRow>(
+  text: string,
+  params: unknown[] = [],
+): Promise<T[]> {
+  const result = await getPool().query<T>(text, params as never[]);
+  return result.rows;
+}
+
+export async function queryOne<T extends QueryResultRow = QueryResultRow>(
+  text: string,
+  params: unknown[] = [],
+): Promise<T | null> {
+  const rows = await query<T>(text, params);
+  return rows[0] ?? null;
+}

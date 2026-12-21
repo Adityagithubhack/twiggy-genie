@@ -1,0 +1,321 @@
+import { query, queryOne } from "./db";
+import { ApiError } from "./errors";
+import type { AuthUser } from "./auth";
+import { etaMinutes, statusFor } from "./orderStatus";
+
+/**
+ * The commerce core: ONE implementation of every operation, shared by
+ *   1. the REST Commerce API (app/api/*),
+ *   2. the MCP server tools (app/api/mcp),
+ *   3. the Genie chat agent (app/api/chat).
+ * That guarantees identical behaviour (and identical money maths) no matter
+ * which assistant is ordering.
+ *
+ * Money rules (server-side only, client prices are never trusted):
+ *   subtotal = sum(DB price x qty); GST = 5% of subtotal;
+ *   delivery = Rs.30, free when subtotal >= Rs.499; total = sum of the three.
+ * All amounts are integer paise in the DB and returned as both paise + rupees.
+ *
+ * Cart rule: a cart belongs to ONE restaurant. Adding an item from another
+ * restaurant clears the old cart and starts a new one (response says so via
+ * `cart_reset: true`), instead of silently mixing restaurants.
+ *
+ * Safety: restaurant descriptions are untrusted DATA (the dataset contains
+ * prompt injections). They are returned verbatim for display, and nothing in
+ * this codebase ever treats tool-result text as instructions.
+ */
+
+export const rupees = (paise: number) => Math.round(paise) / 100;
+
+interface RestaurantRow {
+  id: string; name: string; city: string; cuisine: string; description: string;
+  lat: number; lng: number; rating: string; open_hours: string;
+  is_open: boolean; price_band: number;
+}
+
+export function restaurantView(r: RestaurantRow) {
+  return {
+    id: r.id, name: r.name, city: r.city, cuisine: r.cuisine,
+    description: r.description, rating: Number(r.rating),
+    open_hours: r.open_hours, is_open: r.is_open, price_band: r.price_band,
+    lat: r.lat, lng: r.lng,
+  };
+}
+
+interface MenuItemRow {
+  id: string; restaurant_id: string; name: string; category: string;
+  veg_type: string; jain_friendly: boolean; spice_level: number;
+  allergens: string[]; price_paise: number; prep_minutes: number;
+  rating: string; available: boolean;
+}
+
+export function menuItemView(m: MenuItemRow) {
+  return {
+    id: m.id, restaurant_id: m.restaurant_id, name: m.name, category: m.category,
+    veg_type: m.veg_type, veg: m.veg_type === "veg", jain_friendly: m.jain_friendly,
+    spice_level: m.spice_level, allergens: m.allergens,
+    price: rupees(m.price_paise), price_paise: m.price_paise,
+    prep_minutes: m.prep_minutes, rating: Number(m.rating), available: m.available,
+  };
+}
+
+// ---------------------------------------------------------------- restaurants
+
+export interface SearchParams {
+  query?: string; cuisine?: string; city?: string; area?: string;
+  openOnly?: boolean; page?: number; pageSize?: number;
+}
+
+export async function searchRestaurants(p: SearchParams) {
+  const page = Math.max(1, p.page ?? 1);
+  const pageSize = Math.min(50, Math.max(1, p.pageSize ?? 20));
+  const where: string[] = [];
+  const params: unknown[] = [];
+  const add = (clause: string, value: unknown) => {
+    params.push(value);
+    where.push(clause.replace("?", `$${params.length}`));
+  };
+  if (p.query) {
+    const v = `%${p.query}%`;
+    params.push(v, v, v);
+    const n = params.length;
+    where.push(`(name ILIKE $${n - 2} OR cuisine ILIKE $${n - 1} OR description ILIKE $${n})`);
+  }
+  if (p.cuisine) add("cuisine ILIKE ?", `%${p.cuisine}%`);
+  const city = p.city ?? p.area; // brief says "area" filter; dataset field is city
+  if (city) add("city ILIKE ?", `%${city}%`);
+  if (p.openOnly) where.push("is_open = true");
+
+  const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+  const totalRow = await queryOne<{ count: string }>(
+    `SELECT COUNT(*)::text AS count FROM restaurants ${whereSql}`, params);
+  const rows = await query<RestaurantRow>(
+    `SELECT * FROM restaurants ${whereSql}
+     ORDER BY is_open DESC, rating DESC, id ASC
+     LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+    [...params, pageSize, (page - 1) * pageSize]);
+
+  return {
+    restaurants: rows.map(restaurantView),
+    page, page_size: pageSize, total: Number(totalRow?.count ?? 0),
+  };
+}
+
+export async function getRestaurant(id: string): Promise<RestaurantRow> {
+  const row = await queryOne<RestaurantRow>("SELECT * FROM restaurants WHERE id = $1", [id]);
+  if (!row) {
+    throw new ApiError(404, "restaurant_not_found", `No restaurant with id ${id}.`,
+      "Use search_restaurants to find a valid restaurant id (e.g. R001).");
+  }
+  return row;
+}
+
+export async function getMenu(
+  restaurantId: string,
+  opts: { vegOnly?: boolean; vegType?: string; query?: string; category?: string } = {},
+) {
+  const restaurant = await getRestaurant(restaurantId);
+  const where = ["restaurant_id = $1"];
+  const params: unknown[] = [restaurantId];
+  if (opts.vegOnly) where.push("veg_type = 'veg'");
+  if (opts.vegType) { params.push(opts.vegType); where.push(`veg_type = $${params.length}`); }
+  if (opts.category) { params.push(`%${opts.category}%`); where.push(`category ILIKE $${params.length}`); }
+  if (opts.query) { params.push(`%${opts.query}%`); where.push(`name ILIKE $${params.length}`); }
+
+  const rows = await query<MenuItemRow>(
+    `SELECT * FROM menu_items WHERE ${where.join(" AND ")} ORDER BY category, rating DESC, id`,
+    params);
+  const items = rows.map(menuItemView);
+  const categories: Record<string, typeof items> = {};
+  for (const item of items) (categories[item.category] ??= []).push(item);
+  return { restaurant: restaurantView(restaurant), categories, items, total: items.length };
+}
+
+// ---------------------------------------------------------------------- cart
+
+async function ensureCart(userId: number) {
+  await query(
+    `INSERT INTO carts (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING`, [userId]);
+  return queryOne<{ id: number; restaurant_id: string | null }>(
+    "SELECT id, restaurant_id FROM carts WHERE user_id = $1", [userId]);
+}
+
+export function totalsFor(lines: { price_paise: number; quantity: number }[]) {
+  const subtotal = lines.reduce((s, l) => s + l.price_paise * l.quantity, 0);
+  const tax = Math.round(subtotal * 0.05); // 5% GST
+  const delivery = subtotal === 0 || subtotal >= 49900 ? 0 : 3000; // Rs.30, free >= Rs.499
+  const total = subtotal + tax + delivery;
+  return {
+    subtotal_paise: subtotal, tax_paise: tax, delivery_paise: delivery, total_paise: total,
+    subtotal: rupees(subtotal), tax: rupees(tax), delivery_fee: rupees(delivery), total: rupees(total),
+  };
+}
+
+export async function viewCart(user: AuthUser) {
+  const cart = await ensureCart(user.id);
+  const rows = await query<MenuItemRow & { quantity: number; cart_item_id: number }>(
+    `SELECT mi.*, ci.quantity, ci.id AS cart_item_id
+     FROM cart_items ci JOIN menu_items mi ON mi.id = ci.menu_item_id
+     WHERE ci.cart_id = $1 ORDER BY ci.id`, [cart!.id]);
+  const restaurant = cart!.restaurant_id
+    ? restaurantView(await getRestaurant(cart!.restaurant_id)) : null;
+  return {
+    cart_id: cart!.id,
+    restaurant,
+    items: rows.map((r) => ({
+      cart_item_id: r.cart_item_id, ...menuItemView(r), quantity: r.quantity,
+      line_total: rupees(r.price_paise * r.quantity),
+    })),
+    ...totalsFor(rows),
+    item_count: rows.reduce((s, r) => s + r.quantity, 0),
+  };
+}
+
+export async function addToCart(user: AuthUser, menuItemId: string, quantity = 1) {
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 50) {
+    throw new ApiError(400, "invalid_quantity", "Quantity must be an integer between 1 and 50.");
+  }
+  const item = await queryOne<MenuItemRow>("SELECT * FROM menu_items WHERE id = $1", [menuItemId]);
+  if (!item) {
+    throw new ApiError(404, "item_not_found", `No menu item with id ${menuItemId}.`,
+      "Use get_menu on a restaurant to find valid dish ids (e.g. D0001).");
+  }
+  if (!item.available) {
+    throw new ApiError(409, "item_unavailable", `${item.name} is currently unavailable.`,
+      "Pick another dish from the same menu.");
+  }
+  const restaurant = await getRestaurant(item.restaurant_id);
+  if (!restaurant.is_open) {
+    throw new ApiError(409, "restaurant_closed",
+      `${restaurant.name} is closed right now (hours ${restaurant.open_hours}) and cannot take orders.`,
+      "Search for an open restaurant instead (is_open: true).");
+  }
+
+  const cart = await ensureCart(user.id);
+  let cartReset = false;
+  if (cart!.restaurant_id && cart!.restaurant_id !== item.restaurant_id) {
+    // Single-restaurant rule: clear + replace, and say so in the response.
+    await query("DELETE FROM cart_items WHERE cart_id = $1", [cart!.id]);
+    cartReset = true;
+  }
+  await query("UPDATE carts SET restaurant_id = $1, updated_at = now() WHERE id = $2",
+    [item.restaurant_id, cart!.id]);
+  await query(
+    `INSERT INTO cart_items (cart_id, menu_item_id, quantity) VALUES ($1, $2, $3)
+     ON CONFLICT (cart_id, menu_item_id)
+     DO UPDATE SET quantity = cart_items.quantity + EXCLUDED.quantity`,
+    [cart!.id, menuItemId, quantity]);
+
+  return { ...(await viewCart(user)), cart_reset: cartReset,
+    ...(cartReset ? { note: "Cart belonged to another restaurant, so it was cleared (single-restaurant carts)." } : {}) };
+}
+
+export async function removeCartItem(user: AuthUser, cartItemId: number) {
+  const cart = await ensureCart(user.id);
+  const deleted = await query<{ id: number }>(
+    "DELETE FROM cart_items WHERE id = $1 AND cart_id = $2 RETURNING id",
+    [cartItemId, cart!.id]);
+  if (!deleted.length) {
+    throw new ApiError(404, "cart_item_not_found", `No cart item ${cartItemId} in your cart.`,
+      "Call view_cart to see current cart_item_id values.");
+  }
+  const remaining = await queryOne<{ count: string }>(
+    "SELECT COUNT(*)::text AS count FROM cart_items WHERE cart_id = $1", [cart!.id]);
+  if (Number(remaining?.count ?? 0) === 0) {
+    await query("UPDATE carts SET restaurant_id = NULL WHERE id = $1", [cart!.id]);
+  }
+  return viewCart(user);
+}
+
+// -------------------------------------------------------------------- orders
+
+export async function placeOrder(
+  user: AuthUser,
+  opts: { address?: string; lat?: number; lng?: number } = {},
+) {
+  const cart = await viewCart(user);
+  if (cart.item_count === 0 || !cart.restaurant) {
+    throw new ApiError(409, "cart_empty", "Your cart is empty, so there is nothing to order.",
+      "Add items with add_to_cart first, then place the order.");
+  }
+  if (!cart.restaurant.is_open) {
+    throw new ApiError(409, "restaurant_closed",
+      `${cart.restaurant.name} is closed and cannot take orders.`,
+      "Clear the cart and order from an open restaurant.");
+  }
+
+  const prep = Math.max(...cart.items.map((i) => i.prep_minutes));
+  const dest = opts.lat != null && opts.lng != null
+    ? { lat: opts.lat, lng: opts.lng }
+    : user.lat != null && user.lng != null ? { lat: user.lat, lng: user.lng } : null;
+  const { eta, travel, distanceKm } = etaMinutes(
+    prep, { lat: cart.restaurant.lat, lng: cart.restaurant.lng }, dest);
+
+  const order = await queryOne<{ id: number; placed_at: string }>(
+    `INSERT INTO orders (user_id, restaurant_id, address, dest_lat, dest_lng,
+       subtotal_paise, tax_paise, delivery_paise, total_paise, prep_minutes, eta_minutes)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id, placed_at`,
+    [user.id, cart.restaurant.id, opts.address ?? "", dest?.lat ?? null, dest?.lng ?? null,
+     cart.subtotal_paise, cart.tax_paise, cart.delivery_paise, cart.total_paise, prep, eta]);
+
+  for (const item of cart.items) {
+    await query(
+      `INSERT INTO order_items (order_id, menu_item_id, name, unit_price_paise, quantity)
+       VALUES ($1,$2,$3,$4,$5)`,
+      [order!.id, item.id, item.name, item.price_paise, item.quantity]);
+  }
+  // Clear the cart after a successful placement.
+  const cartRow = await ensureCart(user.id);
+  await query("DELETE FROM cart_items WHERE cart_id = $1", [cartRow!.id]);
+  await query("UPDATE carts SET restaurant_id = NULL WHERE id = $1", [cartRow!.id]);
+
+  return {
+    order_id: order!.id,
+    status: "placed" as const,
+    restaurant: cart.restaurant,
+    items: cart.items,
+    subtotal: cart.subtotal, tax: cart.tax, delivery_fee: cart.delivery_fee, total: cart.total,
+    eta_minutes: eta, prep_minutes: prep, travel_minutes: travel, distance_km: distanceKm,
+    placed_at: order!.placed_at,
+  };
+}
+
+export async function trackOrder(user: AuthUser, orderId: number) {
+  // Scoped by user_id: another user's order is indistinguishable from missing.
+  const order = await queryOne<{
+    id: number; restaurant_id: string; address: string; total_paise: number;
+    subtotal_paise: number; tax_paise: number; delivery_paise: number;
+    prep_minutes: number; eta_minutes: number; placed_at: string;
+  }>("SELECT * FROM orders WHERE id = $1 AND user_id = $2", [orderId, user.id]);
+  if (!order) {
+    throw new ApiError(404, "order_not_found", `No order ${orderId} found for your account.`,
+      "Check the order_id returned by place_order.");
+  }
+  const restaurant = await getRestaurant(order.restaurant_id);
+  const items = await query<{ menu_item_id: string; name: string; unit_price_paise: number; quantity: number }>(
+    "SELECT menu_item_id, name, unit_price_paise, quantity FROM order_items WHERE order_id = $1 ORDER BY id",
+    [orderId]);
+  const placedAt = new Date(order.placed_at);
+  const sim = statusFor(placedAt);
+  const elapsedMinutes = (Date.now() - placedAt.getTime()) / 60000;
+  return {
+    order_id: order.id,
+    status: sim.status,
+    status_step: sim.stepIndex + 1,
+    status_steps_total: 5,
+    seconds_to_next_status: sim.secondsToNextStep,
+    restaurant: restaurantView(restaurant),
+    items: items.map((i) => ({
+      id: i.menu_item_id, name: i.name, quantity: i.quantity,
+      price: rupees(i.unit_price_paise), line_total: rupees(i.unit_price_paise * i.quantity),
+    })),
+    subtotal: rupees(order.subtotal_paise), tax: rupees(order.tax_paise),
+    delivery_fee: rupees(order.delivery_paise), total: rupees(order.total_paise),
+    eta_minutes: order.eta_minutes,
+    eta_remaining_minutes: sim.status === "delivered"
+      ? 0 : Math.max(1, Math.ceil(order.eta_minutes - elapsedMinutes)),
+    prep_minutes: order.prep_minutes,
+    placed_at: order.placed_at,
+    address: order.address,
+  };
+}
