@@ -28,7 +28,8 @@
     "start": "next start",
     "seed": "node scripts/seed.mjs",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts"
   },
   "version": "0.1.0"
 }

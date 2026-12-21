@@ -1,4 +1,5 @@
 import { Pool, type QueryResultRow } from "pg";
+import { ensureDbReady, __resetBootstrapForTests } from "./bootstrap";
 
 /**
  * Single shared Postgres pool (plain SQL via `pg`, no ORM — every query in this
@@ -43,13 +44,18 @@ function getPool(): Pool {
  */
 export function __setPoolForTests(testPool: Pool | null): void {
   pool = testPool;
+  __resetBootstrapForTests();
 }
 
 export async function query<T extends QueryResultRow = QueryResultRow>(
   text: string,
   params: unknown[] = [],
 ): Promise<T[]> {
-  const result = await getPool().query<T>(text, params as never[]);
+  const activePool = getPool();
+  // First query in a process auto-migrates + auto-seeds an empty database
+  // (see lib/bootstrap.ts), so a fresh Neon DB works with no manual seed.
+  await ensureDbReady(activePool);
+  const result = await activePool.query<T>(text, params as never[]);
   return result.rows;
 }
 

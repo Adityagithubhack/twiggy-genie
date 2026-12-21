@@ -18,9 +18,13 @@ See [BUILD_PLAN.md](./BUILD_PLAN.md) for the day-by-day build (21–25 Dec).
 ```bash
 npm install
 cp .env.example .env        # fill DATABASE_URL + AUTH_SECRET
-npm run seed                # 120 restaurants, 3,000 dishes, demo users
+npm run seed                # optional: 120 restaurants, 3,000 dishes, demo users
 npm run dev                 # http://localhost:3000
 ```
+
+On a fresh empty database the first API call auto-migrates and auto-seeds
+(`lib/bootstrap.ts`, idempotent), so production needs no manual seed step;
+`npm run seed` remains for local resets (it truncates and reloads).
 
 Demo logins: `demo@twiggy.dev` / `demo1234` (veg, peanut allergy, Bengaluru),
 `priya@twiggy.dev` / `priya1234` (non-veg, Delhi).
