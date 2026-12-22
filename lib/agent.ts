@@ -141,8 +141,13 @@ async function runGemini(
   // chat into the fallback.
   const SHUT_DOWN_MODELS = new Set(["gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash", "gemini-1.5-pro"]);
   const configured = process.env.LLM_MODEL?.trim();
-  const model = configured && !SHUT_DOWN_MODELS.has(configured) ? configured : "gemini-3.6-flash";
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+  const primaryModel = configured && !SHUT_DOWN_MODELS.has(configured) ? configured : "gemini-3.6-flash";
+  // Capacity fallback: the busy Flash models return 503 UNAVAILABLE at peak
+  // (key/quota are fine); the Lite tier stays up. On a retriable status we
+  // retry once on the fallback model before giving up to the deterministic
+  // engine. generateContent is stateless, so retrying never re-runs tools.
+  const fallbackModel = process.env.LLM_FALLBACK_MODEL?.trim() || "gemini-3.5-flash-lite";
+  const modelChain = [...new Set([primaryModel, fallbackModel])];
   const system = [
     "You are Genie, Twiggy's food-ordering assistant. Help the user go from craving to a placed, tracked order using ONLY the provided tools.",
     `User profile: name=${user.name}, diet=${user.diet ?? "unspecified"}, allergens=${user.allergens.join(", ") || "none"}, city=${user.city ?? "unspecified"}. Respect diet and allergens strictly; if a requested dish conflicts, refuse that dish and offer a safe alternative.`,
@@ -176,20 +181,33 @@ async function runGemini(
     name: t.name, description: t.description, parameters: geminiSchema(t.inputSchema),
   }));
 
+  const callGemini = async () => {
+    let lastError: Error | null = null;
+    for (const model of modelChain) {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        {
+          method: "POST",
+          // Key in a header, never in the URL (URLs end up in logs).
+          headers: { "content-type": "application/json", "x-goog-api-key": process.env.LLM_API_KEY! },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: system }] },
+            contents,
+            tools: [{ functionDeclarations }],
+          }),
+        },
+      );
+      if (res.ok) return res.json();
+      lastError = new Error(`Gemini ${res.status}: ${await res.text()}`);
+      // 400/401/403 are config errors — another model will not fix them.
+      if (![429, 500, 502, 503, 504].includes(res.status)) throw lastError;
+      console.error(`Gemini ${model} returned ${res.status}, trying next model`);
+    }
+    throw lastError ?? new Error("Gemini call failed");
+  };
+
   for (let step = 0; step < 6; step++) {
-    const res = await fetch(url, {
-      method: "POST",
-      // Key in a header, never in the URL (URLs end up in logs).
-      headers: { "content-type": "application/json", "x-goog-api-key": process.env.LLM_API_KEY! },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: system }] },
-        contents,
-        tools: [{ functionDeclarations }],
-        generationConfig: { temperature: 0.3 },
-      }),
-    });
-    if (!res.ok) throw new Error(`Gemini ${res.status}: ${await res.text()}`);
-    const data = await res.json();
+    const data = await callGemini();
     const parts = data.candidates?.[0]?.content?.parts ?? [];
     const calls = parts.filter((p: { functionCall?: unknown }) => p.functionCall);
     if (!calls.length) {
