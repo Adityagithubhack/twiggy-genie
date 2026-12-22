@@ -25,7 +25,7 @@ export type AgentEvent =
   | { type: "tool_result"; name: string; ok: boolean; summary: string }
   | { type: "text"; delta: string }
   | { type: "order"; order_id: number }
-  | { type: "engine"; engine: "gemini" | "fallback" }
+  | { type: "engine"; engine: "gemini" | "fallback"; reason?: string }
   | { type: "done" };
 
 type Emit = (event: AgentEvent) => void;
@@ -81,6 +81,7 @@ export async function runAgent(
     for (const chunk of text.split(/(?<=\s)/)) emit({ type: "text", delta: chunk });
   };
 
+  let fallbackReason = "no_llm_key";
   if (process.env.LLM_API_KEY) {
     try {
       await runGemini(user, message, history, runTool, say);
@@ -89,6 +90,10 @@ export async function runAgent(
       return;
     } catch (err) {
       console.error("LLM engine failed:", err);
+      // Surface only the HTTP status (never the key or response body) so a
+      // misconfigured model/key is diagnosable from the chat stream itself.
+      const status = err instanceof Error ? err.message.match(/Gemini (\d{3})/)?.[1] : undefined;
+      fallbackReason = status ? `llm_http_${status}` : "llm_error";
       if (toolsRan > 0) {
         // Tools already mutated state (cart/order) before the LLM failed.
         // Re-running the fallback could double-add or double-order, so stop
@@ -103,7 +108,7 @@ export async function runAgent(
     }
   }
   await runFallback(user, message, lastOrderId, runTool, say);
-  emit({ type: "engine", engine: "fallback" });
+  emit({ type: "engine", engine: "fallback", reason: fallbackReason });
   emit({ type: "done" });
 }
 
@@ -131,8 +136,12 @@ async function runGemini(
   say: (text: string) => void,
 ) {
   // Default model: gemini-2.0-flash was shut down 1 June 2026; Google's
-  // replacement is gemini-3.6-flash. LLM_MODEL env can override.
-  const model = process.env.LLM_MODEL || "gemini-3.6-flash";
+  // replacement is gemini-3.6-flash. LLM_MODEL env can override, but a stale
+  // env var pointing at a shut-down model is ignored instead of 404ing every
+  // chat into the fallback.
+  const SHUT_DOWN_MODELS = new Set(["gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash", "gemini-1.5-pro"]);
+  const configured = process.env.LLM_MODEL?.trim();
+  const model = configured && !SHUT_DOWN_MODELS.has(configured) ? configured : "gemini-3.6-flash";
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
   const system = [
     "You are Genie, Twiggy's food-ordering assistant. Help the user go from craving to a placed, tracked order using ONLY the provided tools.",
