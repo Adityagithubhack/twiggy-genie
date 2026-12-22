@@ -177,7 +177,17 @@ async function bootstrap(client: PoolClient): Promise<void> {
   try {
     await client.query("BEGIN");
 
-    await client.query(SCHEMA_SQL);
+    // Only run DDL when some table is missing: cheaper on every cold start,
+    // and avoids re-issuing CREATE TABLE against an already-seeded database.
+    const existing = await client.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM information_schema.tables
+       WHERE table_schema = 'public'
+         AND table_name IN ('users','restaurants','menu_items','carts',
+                            'cart_items','orders','order_items')`,
+    );
+    if (Number(existing.rows[0]?.n ?? 0) < 7) {
+      await client.query(SCHEMA_SQL);
+    }
 
     const counts = await client.query<{ restaurants: number; dishes: number }>(
       `SELECT (SELECT count(*)::int FROM restaurants) AS restaurants,

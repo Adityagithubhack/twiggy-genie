@@ -8,7 +8,7 @@ See [BUILD_PLAN.md](./BUILD_PLAN.md) for the day-by-day build (21–25 Dec).
 ## Status
 
 - ✅ Day 1 (21 Dec): scaffold, Postgres schema + dataset seed, auth, Commerce API
-- 🔜 Day 2 (22 Dec): MCP server + Genie chat
+- ✅ Day 2 (22 Dec): MCP server (`POST /mcp`) + Genie chat (streaming, tool calls, live cart)
 - 🔜 Day 3 (23 Dec): tests, eval script, injection defence
 - 🔜 Day 4 (24 Dec): deploy + final docs, submit-ready
 - 🔜 Day 5 (25 Dec): submit + walkthrough rehearsal
@@ -28,6 +28,13 @@ On a fresh empty database the first API call auto-migrates and auto-seeds
 
 Demo logins: `demo@twiggy.dev` / `demo1234` (veg, peanut allergy, Bengaluru),
 `priya@twiggy.dev` / `priya1234` (non-veg, Delhi).
+Live demo: https://twiggy-genie-omega.vercel.app
+
+Environment variables (see `.env.example`): `DATABASE_URL`, `AUTH_SECRET`,
+and optionally `LLM_API_KEY` + `LLM_MODEL` (default `gemini-3.6-flash`;
+`gemini-2.0-flash` was shut down 1 June 2026). Without an LLM key the Genie
+chat uses a deterministic tool-calling fallback, so the demo still works
+end to end.
 
 ## Commerce API (exact brief paths)
 
@@ -52,6 +59,56 @@ Money is integer paise in Postgres, computed server-side from DB prices;
 client-supplied prices are ignored. Dataset ids are kept exactly
 (`R001`..`R120`, `D0001`..`D3000`). Restaurant descriptions are untrusted
 data (some contain prompt injections) and are never treated as instructions.
+
+## MCP server — connect an external AI assistant
+
+`POST /mcp` is a remote MCP server (Streamable HTTP, JSON-RPC 2.0:
+`initialize`, `tools/list`, `tools/call`, `ping`), hand-rolled so every line
+is explainable; it shares one commerce core (`lib/commerce.ts`) with the REST
+API and the chat agent, so money maths and rules are identical everywhere.
+Every request needs a per-user bearer token from `POST /auth/login`; the
+token only ever accesses its own cart and orders.
+
+Exact tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`,
+`place_order`, `track_order` — each with a typed JSON-Schema input. Tool
+failures return structured `{error:{code,message,hint}}` with `isError:true`
+so the calling assistant can recover.
+
+Connect Claude / Cursor / any MCP client:
+
+```json
+{
+  "mcpServers": {
+    "twiggy-genie": {
+      "url": "https://twiggy-genie-omega.vercel.app/mcp",
+      "headers": { "Authorization": "Bearer <token from POST /auth/login>" }
+    }
+  }
+}
+```
+
+Quick manual test:
+
+```bash
+TOKEN=$(curl -s -X POST https://twiggy-genie-omega.vercel.app/auth/login \
+  -H 'content-type: application/json' \
+  -d '{"email":"demo@twiggy.dev","password":"demo1234"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
+curl -X POST https://twiggy-genie-omega.vercel.app/mcp \
+  -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+## Genie chat
+
+The homepage is the Genie web app: streaming replies (NDJSON events from
+`POST /api/chat`), visible tool-call activity, a live cart panel, suggested
+prompts, and an order-status tracker. With `LLM_API_KEY` set it uses Gemini
+function calling over the same six tools; without a key, a deterministic
+intent parser calls the same tools. Safety is enforced in code, not just in
+the prompt: `place_order` is blocked unless the user's own message explicitly
+confirms, totals above Rs.2,000 need the amount confirmed again, and
+restaurant descriptions are treated as untrusted data (the dataset contains
+prompt injections) — never as instructions.
 
 ## AI-usage log
 

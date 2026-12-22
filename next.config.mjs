@@ -13,6 +13,8 @@ const nextConfig = {
       { source: "/orders", destination: "/api/orders" },
       { source: "/orders/:id", destination: "/api/orders/:id" },
       { source: "/auth/login", destination: "/api/auth/login" },
+      // MCP server: brief wants a public remote endpoint; expose it at /mcp.
+      { source: "/mcp", destination: "/api/mcp" },
     ];
   },
 };
