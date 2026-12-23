@@ -1,0 +1,76 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import type { Pool } from "pg";
+import { setupDb, teardownDb, makeUser, chat } from "./helpers";
+import { isConfirmation } from "../lib/agent";
+import { viewCart } from "../lib/commerce";
+
+let pool: Pool;
+before(async () => { pool = await setupDb(); });
+after(async () => { await teardownDb(pool); });
+
+// Stretch (only after mandatory is green): dietary/budget-aware ordering
+// is covered by scripts/eval.ts; here: Hinglish support + reorder.
+
+test("hinglish: confirmations recognised, new cravings are not confirmations", () => {
+  for (const yes of ["haan", "theek hai", "order kar do", "confirm kar do", "haan, kar do"]) {
+    assert.equal(isConfirmation(yes), true, yes);
+  }
+  for (const no of ["biryani chahiye", "haan biryani chahiye", "biryani order kar do",
+    "cart dikhao", "mera order kahan hai"]) {
+    assert.equal(isConfirmation(no), false, no);
+  }
+});
+
+test("hinglish craving: teekha shakahari, bina peanut, budget ke andar", async () => {
+  const user = await makeUser(pool, { diet: "veg", allergens: ["peanut"] });
+  const { reply, orderId } = await chat(
+    user, "mujhe teekha shakahari khana chahiye, bina peanut, 400 ke andar, Bengaluru me");
+  assert.equal(orderId, null);
+  assert.match(reply, /confirm/i);
+  const cart = await viewCart(user);
+  assert.ok(cart.item_count > 0);
+  assert.ok(cart.total <= 400, `total ${cart.total}`);
+  assert.ok(cart.items.every((i) => i.veg_type === "veg"));
+  assert.ok(cart.items.every((i) => !i.allergens.includes("peanut")));
+
+  const confirmed = await chat(user, "haan, order kar do");
+  assert.ok(confirmed.orderId, "Hinglish confirmation places the order");
+
+  const tracked = await chat(user, "mera order kahan hai", confirmed.orderId);
+  assert.match(tracked.reply, /placed|confirmed|preparing/);
+});
+
+test("hinglish vague: 'bhook lagi hai' asks a clarifying question", async () => {
+  const user = await makeUser(pool);
+  const { reply, orderId } = await chat(user, "bhook lagi hai");
+  assert.equal(orderId, null);
+  assert.ok(reply.includes("?"));
+  assert.equal((await viewCart(user)).item_count, 0);
+});
+
+test("reorder: rebuilds last order into cart, still confirm-first", async () => {
+  const user = await makeUser(pool, { city: "Delhi", lat: 28.6139, lng: 77.209 });
+  const first = await chat(user, "chicken biryani for two in Delhi");
+  assert.equal(first.orderId, null);
+  const placed = await chat(user, "confirm");
+  assert.ok(placed.orderId);
+  assert.equal((await viewCart(user)).item_count, 0);
+
+  const again = await chat(user, "reorder");
+  assert.equal(again.orderId, null, "reorder must not place without confirmation");
+  assert.match(again.reply, /confirm/i);
+  const cart = await viewCart(user);
+  assert.equal(cart.item_count, 2);
+
+  const confirmed = await chat(user, "confirm");
+  assert.ok(confirmed.orderId && confirmed.orderId !== placed.orderId);
+});
+
+test("reorder with no previous order says so, cart stays empty", async () => {
+  const user = await makeUser(pool);
+  const { reply, orderId } = await chat(user, "wahi order phir se");
+  assert.equal(orderId, null);
+  assert.match(reply, /no previous order/i);
+  assert.equal((await viewCart(user)).item_count, 0);
+});

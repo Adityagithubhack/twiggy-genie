@@ -8,15 +8,17 @@ export const runtime = "nodejs";
 export async function POST(req: Request) {
   try {
     const { email, password } = await req.json().catch(() => ({}));
-    if (!email || !password) {
+    // Type + length caps: scrypt on a megabyte password is a cheap DoS.
+    if (typeof email !== "string" || typeof password !== "string" ||
+        !email.trim() || !password || email.length > 254 || password.length > 128) {
       throw new ApiError(400, "missing_credentials", "Both email and password are required.");
     }
     const user = await queryOne<{
       id: number; email: string; name: string; password_hash: string;
       diet: string | null; allergens: string[]; city: string | null;
     }>("SELECT id, email, name, password_hash, diet, allergens, city FROM users WHERE email = $1",
-      [String(email).toLowerCase()]);
-    if (!user || !verifyPassword(String(password), user.password_hash)) {
+      [email.trim().toLowerCase()]);
+    if (!user || !verifyPassword(password, user.password_hash)) {
       throw new ApiError(401, "invalid_credentials", "Email or password is incorrect.",
         "Try a seeded demo login from the README, e.g. demo@twiggy.dev / demo1234.");
     }

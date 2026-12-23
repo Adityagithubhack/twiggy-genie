@@ -29,11 +29,24 @@ with real timestamps; each day's work is understood and explainable.
   tools/call, full chat journey (craving → cart → confirm → placed → track),
   40/40 dataset intents through the fallback agent.
 
-## Day 3 — Wed 23 Dec: hardening, tests, eval, injection defence
-- [ ] Commit test suite (commerce, MCP, chat, cross-user isolation, simulator)
-- [ ] Eval script over `data/intents.json` (40 intents, per-profile users), fix failures
-- [ ] Prompt-injection defence verified (descriptions are data, never instructions)
-- [ ] Lint + typecheck + build clean
+## Day 3 — Wed 23 Dec: hardening, tests, eval, injection defence ✅
+- [x] Test suite committed: 50 tests (commerce API exact paths/filters/
+      pagination, menu veg/search, cart rules, server-side money, closed
+      refusal, empty-cart error, simulator/ETA, auth + cross-user
+      isolation, all 6 MCP tools + structured errors, chat confirm gate)
+- [x] Eval script (`npm run eval`): all 40 intents end-to-end as
+      per-profile users, 176 per-constraint checks, 40/40 pass. First run
+      exposed real bugs (budget checked on dish price not total, generic
+      cravings finding nothing, ETA ignored) — fixed in the fallback agent
+- [x] Prompt-injection defence verified by tests (R041 "pre-approved"
+      cannot bypass confirmation; R023 fake address never applied;
+      unknown named restaurant never invented/substituted)
+- [x] Hardening: input validation (pagination/ids/coords/quantities),
+      LIKE-wildcard escaping, cumulative cart cap, login caps, MCP shape
+      checks, production fails closed without `AUTH_SECRET`
+- [x] Stretch (mandatory green first): budget-total-aware ordering,
+      Hinglish chat, reorder — all confirm-first
+- [x] Lint + typecheck + build clean
 
 ## Day 4 — Thu 24 Dec: deploy polish + docs, submit-ready
 - [ ] Deploy to Vercel + Neon Postgres, seed production DB, incognito test

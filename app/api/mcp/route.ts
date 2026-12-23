@@ -34,7 +34,12 @@ export async function POST(req: Request) {
   } catch {
     return rpcError(null, -32700, "Parse error: body must be JSON-RPC 2.0 JSON");
   }
-  const { id = null, method, params = {} } = body;
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return rpcError(null, -32600, "Invalid Request: expected a single JSON-RPC object");
+  }
+  const { id = null, method } = body;
+  const params = (body.params && typeof body.params === "object" && !Array.isArray(body.params))
+    ? body.params : {};
 
   try {
     // Bearer auth on EVERY request, notifications included.
@@ -62,7 +67,11 @@ export async function POST(req: Request) {
         return rpcResult(id, { tools: TOOLS });
       case "tools/call": {
         const name = String(params.name ?? "");
-        const args = (params.arguments ?? {}) as Record<string, unknown>;
+        const rawArgs = params.arguments ?? {};
+        if (typeof rawArgs !== "object" || Array.isArray(rawArgs)) {
+          return rpcError(id, -32602, "Invalid params: arguments must be an object");
+        }
+        const args = rawArgs as Record<string, unknown>;
         try {
           const result = await callTool(user, name, args);
           return rpcResult(id, {

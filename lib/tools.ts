@@ -101,6 +101,7 @@ export async function callTool(
   name: string,
   args: Record<string, unknown> = {},
 ): Promise<unknown> {
+  if (!args || typeof args !== "object" || Array.isArray(args)) args = {};
   switch (name) {
     case "search_restaurants":
       return searchRestaurants({

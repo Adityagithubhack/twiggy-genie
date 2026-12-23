@@ -9,7 +9,7 @@ See [BUILD_PLAN.md](./BUILD_PLAN.md) for the day-by-day build (21–25 Dec).
 
 - ✅ Day 1 (21 Dec): scaffold, Postgres schema + dataset seed, auth, Commerce API
 - ✅ Day 2 (22 Dec): MCP server (`POST /mcp`) + Genie chat (streaming, tool calls, live cart)
-- 🔜 Day 3 (23 Dec): tests, eval script, injection defence
+- ✅ Day 3 (23 Dec): hardening, 50 automated tests, eval (40/40 intents), injection defence, Hinglish + reorder stretch
 - 🔜 Day 4 (24 Dec): deploy + final docs, submit-ready
 - 🔜 Day 5 (25 Dec): submit + walkthrough rehearsal
 
@@ -109,6 +109,36 @@ the prompt: `place_order` is blocked unless the user's own message explicitly
 confirms, totals above Rs.2,000 need the amount confirmed again, and
 restaurant descriptions are treated as untrusted data (the dataset contains
 prompt injections) — never as instructions.
+
+## Tests and eval
+
+```bash
+npm test        # 50 tests: commerce API, auth + cross-user isolation,
+                # MCP protocol/tools, chat confirm gate, injection defence
+npm run eval    # all 40 dataset intents end-to-end, per-constraint report
+npm run lint && npm run typecheck && npm run build
+```
+
+Tests and eval run against pg-mem (in-memory Postgres) seeded with the real
+dataset through the same bootstrap production uses. The eval pins the
+deterministic fallback engine (the Gemini engine is non-deterministic);
+both engines share the same tools and the code-level confirm gate. Latest
+run: **50/50 tests, 40/40 intents (176 constraint checks)** — diet,
+allergens, budget on the total incl. GST/delivery, ETA limits,
+confirm-before-order, clarifying questions, >Rs.2000 re-confirmation, and
+prompt-injection descriptions treated as data.
+
+Hardening (Day 3): hostile pagination/ids/coordinates/quantities degrade to
+structured 400s (never NaN reaching SQL), LIKE wildcards in search text are
+literal, per-dish cart cap is cumulative, login input is type/length
+capped, MCP batch/bad-argument shapes get JSON-RPC errors, and production
+fails closed if `AUTH_SECRET` is unset (no known fallback secret).
+
+Stretch shipped after mandatory went green: dietary/budget-aware ordering
+(budget checked on the total), Hinglish chat ("teekha shakahari khana
+chahiye, bina peanut, 400 ke andar", "haan, order kar do"), and reorder
+("reorder" / "wahi order phir se" rebuilds the last order, still
+confirm-first).
 
 ## AI-usage log
 

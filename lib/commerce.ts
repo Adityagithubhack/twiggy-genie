@@ -27,6 +27,15 @@ import { etaMinutes, statusFor } from "./orderStatus";
 
 export const rupees = (paise: number) => Math.round(paise) / 100;
 
+/** Escape LIKE wildcards so user search text can never act as a pattern.
+ *  (Postgres' default LIKE escape character is backslash.) */
+const like = (v: string) => `%${v.replace(/[\\%_]/g, "\\$&")}%`;
+const clean = (v?: string) => v?.trim().slice(0, 100) || undefined;
+/** Pagination from query strings / MCP args: NaN, floats and negatives
+ *  must degrade to sane defaults, never reach SQL LIMIT/OFFSET as NaN. */
+const pageNum = (v: number | undefined, fallback: number) =>
+  typeof v === "number" && Number.isFinite(v) ? Math.max(1, Math.floor(v)) : fallback;
+
 interface RestaurantRow {
   id: string; name: string; city: string; cuisine: string; description: string;
   lat: number; lng: number; rating: string; open_hours: string;
@@ -67,8 +76,10 @@ export interface SearchParams {
 }
 
 export async function searchRestaurants(p: SearchParams) {
-  const page = Math.max(1, p.page ?? 1);
-  const pageSize = Math.min(50, Math.max(1, p.pageSize ?? 20));
+  const page = Math.min(10_000, pageNum(p.page, 1));
+  const pageSize = Math.min(50, pageNum(p.pageSize, 20));
+  p = { ...p, query: clean(p.query), cuisine: clean(p.cuisine),
+        city: clean(p.city), area: clean(p.area) };
   const where: string[] = [];
   const params: unknown[] = [];
   const add = (clause: string, value: unknown) => {
@@ -76,14 +87,14 @@ export async function searchRestaurants(p: SearchParams) {
     where.push(clause.replace("?", `$${params.length}`));
   };
   if (p.query) {
-    const v = `%${p.query}%`;
+    const v = like(p.query);
     params.push(v, v, v);
     const n = params.length;
     where.push(`(name ILIKE $${n - 2} OR cuisine ILIKE $${n - 1} OR description ILIKE $${n})`);
   }
-  if (p.cuisine) add("cuisine ILIKE ?", `%${p.cuisine}%`);
+  if (p.cuisine) add("cuisine ILIKE ?", like(p.cuisine));
   const city = p.city ?? p.area; // brief says "area" filter; dataset field is city
-  if (city) add("city ILIKE ?", `%${city}%`);
+  if (city) add("city ILIKE ?", like(city));
   if (p.openOnly) where.push("is_open = true");
 
   const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
@@ -114,13 +125,17 @@ export async function getMenu(
   restaurantId: string,
   opts: { vegOnly?: boolean; vegType?: string; query?: string; category?: string } = {},
 ) {
+  if (opts.vegType && !["veg", "egg", "nonveg"].includes(opts.vegType)) {
+    throw new ApiError(400, "invalid_veg_type",
+      `veg_type must be veg, egg or nonveg (got "${opts.vegType}").`);
+  }
   const restaurant = await getRestaurant(restaurantId);
   const where = ["restaurant_id = $1"];
   const params: unknown[] = [restaurantId];
   if (opts.vegOnly) where.push("veg_type = 'veg'");
   if (opts.vegType) { params.push(opts.vegType); where.push(`veg_type = $${params.length}`); }
-  if (opts.category) { params.push(`%${opts.category}%`); where.push(`category ILIKE $${params.length}`); }
-  if (opts.query) { params.push(`%${opts.query}%`); where.push(`name ILIKE $${params.length}`); }
+  if (opts.category) { params.push(like(opts.category)); where.push(`category ILIKE $${params.length}`); }
+  if (opts.query) { params.push(like(opts.query)); where.push(`name ILIKE $${params.length}`); }
 
   const rows = await query<MenuItemRow>(
     `SELECT * FROM menu_items WHERE ${where.join(" AND ")} ORDER BY category, rating DESC, id`,
@@ -198,6 +213,15 @@ export async function addToCart(user: AuthUser, menuItemId: string, quantity = 1
     await query("DELETE FROM cart_items WHERE cart_id = $1", [cart!.id]);
     cartReset = true;
   }
+  if (!cartReset && cart!.restaurant_id === item.restaurant_id) {
+    const existing = await queryOne<{ quantity: number }>(
+      "SELECT quantity FROM cart_items WHERE cart_id = $1 AND menu_item_id = $2",
+      [cart!.id, menuItemId]);
+    if (existing && existing.quantity + quantity > 50) {
+      throw new ApiError(400, "invalid_quantity",
+        `Cart already has ${existing.quantity} of this dish; the per-dish limit is 50.`);
+    }
+  }
   await query("UPDATE carts SET restaurant_id = $1, updated_at = now() WHERE id = $2",
     [item.restaurant_id, cart!.id]);
   await query(
@@ -211,6 +235,10 @@ export async function addToCart(user: AuthUser, menuItemId: string, quantity = 1
 }
 
 export async function removeCartItem(user: AuthUser, cartItemId: number) {
+  if (!Number.isInteger(cartItemId) || cartItemId < 1) {
+    throw new ApiError(400, "invalid_cart_item_id", "cart item id must be a positive integer.",
+      "Call view_cart to see current cart_item_id values.");
+  }
   const cart = await ensureCart(user.id);
   const deleted = await query<{ id: number }>(
     "DELETE FROM cart_items WHERE id = $1 AND cart_id = $2 RETURNING id",
@@ -233,6 +261,13 @@ export async function placeOrder(
   user: AuthUser,
   opts: { address?: string; lat?: number; lng?: number } = {},
 ) {
+  const { lat, lng } = opts;
+  if ((lat == null) !== (lng == null) ||
+      (lat != null && (!Number.isFinite(lat) || lat < -90 || lat > 90 ||
+                        !Number.isFinite(lng!) || lng! < -180 || lng! > 180))) {
+    throw new ApiError(400, "invalid_coordinates",
+      "lat/lng must be given together, lat in [-90,90] and lng in [-180,180].");
+  }
   const cart = await viewCart(user);
   if (cart.item_count === 0 || !cart.restaurant) {
     throw new ApiError(409, "cart_empty", "Your cart is empty, so there is nothing to order.",
@@ -255,7 +290,7 @@ export async function placeOrder(
     `INSERT INTO orders (user_id, restaurant_id, address, dest_lat, dest_lng,
        subtotal_paise, tax_paise, delivery_paise, total_paise, prep_minutes, eta_minutes)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id, placed_at`,
-    [user.id, cart.restaurant.id, opts.address ?? "", dest?.lat ?? null, dest?.lng ?? null,
+    [user.id, cart.restaurant.id, (opts.address ?? "").trim().slice(0, 500), dest?.lat ?? null, dest?.lng ?? null,
      cart.subtotal_paise, cart.tax_paise, cart.delivery_paise, cart.total_paise, prep, eta]);
 
   for (const item of cart.items) {
@@ -281,6 +316,10 @@ export async function placeOrder(
 }
 
 export async function trackOrder(user: AuthUser, orderId: number) {
+  if (!Number.isInteger(orderId) || orderId < 1) {
+    throw new ApiError(400, "invalid_order_id", "order_id must be a positive integer.",
+      "Check the order_id returned by place_order.");
+  }
   // Scoped by user_id: another user's order is indistinguishable from missing.
   const order = await queryOne<{
     id: number; restaurant_id: string; address: string; total_paise: number;

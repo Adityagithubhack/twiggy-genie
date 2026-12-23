@@ -25,8 +25,12 @@ export interface AuthUser {
 
 const TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
 
-function secret(): string {
-  return process.env.AUTH_SECRET || "dev-only-insecure-secret-change-me";
+function secret(): string | null {
+  if (process.env.AUTH_SECRET) return process.env.AUTH_SECRET;
+  // Fail closed in production: a known fallback secret would let anyone
+  // forge a token for any user. Local dev keeps a clearly-labelled default.
+  return process.env.NODE_ENV === "production"
+    ? null : "dev-only-insecure-secret-change-me";
 }
 
 export function hashPassword(password: string): string {
@@ -54,19 +58,25 @@ export function issueToken(user: { id: number; email: string }): string {
     exp: Math.floor(Date.now() / 1000) + TOKEN_TTL_SECONDS,
   };
   const body = b64url(JSON.stringify(payload));
-  const sig = createHmac("sha256", secret()).update(body).digest();
+  const key = secret();
+  if (!key) throw new Error("AUTH_SECRET is not configured");
+  const sig = createHmac("sha256", key).update(body).digest();
   return `${body}.${b64url(sig)}`;
 }
 
 export function verifyToken(token: string): { userId: number; email: string } | null {
-  const [body, sig] = token.split(".");
-  if (!body || !sig) return null;
-  const expected = createHmac("sha256", secret()).update(body).digest();
+  const parts = token.split(".");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+  const [body, sig] = parts;
+  const key = secret();
+  if (!key) return null;
+  const expected = createHmac("sha256", key).update(body).digest();
   const actual = Buffer.from(sig, "base64url");
   if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return null;
   try {
     const payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
-    if (typeof payload.sub !== "number" || payload.exp < Date.now() / 1000) return null;
+    if (!Number.isInteger(payload.sub) || payload.sub < 1 ||
+        typeof payload.exp !== "number" || payload.exp < Date.now() / 1000) return null;
     return { userId: payload.sub, email: String(payload.email ?? "") };
   } catch {
     return null;

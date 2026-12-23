@@ -14,7 +14,10 @@ export async function POST(req: Request) {
     if (!menuItemId) {
       throw new ApiError(400, "missing_item_id", "menu_item_id is required (e.g. \"D0001\").");
     }
-    return Response.json(await addToCart(user, String(menuItemId), Number(body.quantity ?? 1)));
+    const quantity = body.quantity === undefined ? 1
+      : typeof body.quantity === "number" || typeof body.quantity === "string"
+        ? Number(body.quantity) : NaN; // addToCart validates -> structured 400
+    return Response.json(await addToCart(user, String(menuItemId).slice(0, 32), quantity));
   } catch (err) {
     return jsonError(err);
   }

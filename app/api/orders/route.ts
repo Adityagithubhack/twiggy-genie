@@ -11,7 +11,7 @@ export async function POST(req: Request) {
     if (!user) throw unauthorized();
     const body = await req.json().catch(() => ({}));
     const order = await placeOrder(user, {
-      address: body.address ? String(body.address) : undefined,
+      address: typeof body.address === "string" ? body.address : undefined,
       lat: body.lat != null ? Number(body.lat) : undefined,
       lng: body.lng != null ? Number(body.lng) : undefined,
     });

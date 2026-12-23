@@ -1,7 +1,8 @@
 import type { AuthUser } from "./auth";
-import { queryOne } from "./db";
+import { query, queryOne } from "./db";
 import { TOOLS, callTool } from "./tools";
 import { errorBody } from "./errors";
+import { etaMinutes } from "./orderStatus";
 
 /**
  * Genie chat agent.
@@ -38,8 +39,15 @@ const CONFIRM_RE = /\b(confirm|place (the |my )?order|yes|yeah|yep|go ahead|orde
  * This is the code-level gate behind place_order in runAgent below.
  */
 export function isConfirmation(message: string): boolean {
-  return CONFIRM_RE.test(message) &&
-    !/\b(add|want|get me|order me|order a|order some|show|track|search|find)\b/i.test(message);
+  if (/\b(add|want|get me|order me|order a|order some|show|track|search|find|chahiye|dikhao|mangao)\b/i
+      .test(message)) return false;
+  if (CONFIRM_RE.test(message)) return true;
+  // Hinglish confirmations: "haan", "theek hai", "order kar do",
+  // "confirm kar do" — but not when a dish is named ("biryani order
+  // kar do" is a new craving, handled by the craving path).
+  return /\b(haan|han|theek hai|thik hai|confirm kar do|order kar do|place kar do|kar do)\b/i
+      .test(message) &&
+    !/\b(biryani|dosa|chicken|paneer|pizza|burger|khana)\b/i.test(message);
 }
 
 export async function runAgent(
@@ -246,7 +254,8 @@ async function runFallback(
   const text = message.toLowerCase();
 
   // Track an order
-  if (/\b(track|status|where.*order|eta)\b/.test(text)) {
+  if (/\b(track|status|where.*order|eta)\b/.test(text) ||
+      (/\border\b/.test(text) && /\b(kahan|kidhar|batao)\b/.test(text))) {
     let id = Number(text.match(/#?(\d+)/)?.[1]) || lastOrderId;
     if (!id) {
       const latest = await queryOne<{ id: number }>(
@@ -257,6 +266,29 @@ async function runFallback(
     const r = await runTool("track_order", { order_id: id });
     if (r.error) return say(errText(r));
     return say(`Order #${r.order_id} from ${(r.restaurant as { name: string }).name} is **${String(r.status).replaceAll("_", " ")}**. ETA remaining: about ${r.eta_remaining_minutes} min. Total was Rs.${r.total}.`);
+  }
+
+  // Reorder (stretch): rebuild the last order's cart, still confirm-first.
+  if (/\b(reorder|repeat|same order|wahi order|phir se|dobara)\b/.test(text)) {
+    const last = await queryOne<{ id: number; restaurant_id: string }>(
+      "SELECT id, restaurant_id FROM orders WHERE user_id = $1 ORDER BY id DESC LIMIT 1",
+      [user.id]);
+    if (!last) return say("You have no previous order to repeat yet — tell me a craving first.");
+    const lines = await query<{ menu_item_id: string; quantity: number }>(
+      "SELECT menu_item_id, quantity FROM order_items WHERE order_id = $1 ORDER BY id",
+      [last.id]);
+    for (const line of lines) {
+      const added = await runTool("add_to_cart",
+        { menu_item_id: line.menu_item_id, quantity: line.quantity });
+      if (added.error) return say(errText(added));
+    }
+    const cart = await runTool("view_cart");
+    if (cart.error) return say(errText(cart));
+    return say(`Rebuilt your last order (#${last.id}) from ${(cart.restaurant as { name: string }).name}: ` +
+      `${cart.item_count} item(s), total **Rs.${cart.total}**. ` +
+      (Number(cart.total) > 2000
+        ? `That's above Rs.2000 — please confirm the amount explicitly, e.g. 'confirm total ${cart.total}'.`
+        : `Say 'confirm' (or 'haan, order kar do') to place it again.`));
   }
 
   // Confirm / place order
@@ -283,7 +315,7 @@ async function runFallback(
   }
 
   // Vague request -> clarifying question (intents expect this)
-  if (/^(something nice|make it two|anything|surprise me|food|hungry)[.! ]*$/.test(text.trim())) {
+  if (/^(something nice|make it two|anything|surprise me|food|hungry|kuch accha( sa)?|bhook lagi( hai)?|kuch khana hai)[.! ]*$/.test(text.trim())) {
     return say(`Happy to help, ${user.name.split(" ")[0]}! What are you in the mood for — a cuisine (biryani, Chinese, South Indian...), veg or non-veg, and any budget? ${user.city ? `I'll look in ${user.city}.` : "Which city?"}`);
   }
 
@@ -291,78 +323,116 @@ async function runFallback(
   const cuisine = CUISINES.find((c) => text.includes(c.toLowerCase()))
     ?? (text.includes("biryani") ? "Biryani" : text.includes("dessert") ? "Desserts" : undefined);
   const city = CITIES.find((c) => text.includes(c.toLowerCase())) ?? user.city ?? undefined;
-  const budget = Number(text.match(/under\s*(?:rs\.?|₹)?\s*(\d+)/)?.[1]) || undefined;
-  const vegOnly = /\b(veg|vegetarian|jain)\b/.test(text) || user.diet === "veg" || user.diet === "jain";
+  const budget = Number(
+    text.match(/under\s*(?:rs\.?|₹)?\s*(\d+)/)?.[1] ??
+    text.match(/(\d+)\s*(?:ke andar|tak|ke neeche)/)?.[1] ??
+    text.match(/budget\s*(?:rs\.?|₹)?\s*(\d+)/)?.[1]) || undefined;
+  const etaLimit = Number(
+    text.match(/(?:arrives?|within|in)\s+(?:in\s+)?(\d+)\s*(?:min|minutes)/)?.[1]) || undefined;
+  const vegOnly = /\b(veg|vegetarian|jain|shakahari)\b/.test(text) || user.diet === "veg" || user.diet === "jain";
   const jain = text.includes("jain") || user.diet === "jain";
-  const spicy = text.includes("spicy");
+  const spicy = text.includes("spicy") || /\b(teekha|tikha|mirchi)\b/.test(text);
+  const quantity = quantityFrom(text);
   const avoid = new Set<string>(user.allergens);
   for (const [allergen, words] of Object.entries(ALLERGEN_WORDS)) {
-    if (words.some((w) => new RegExp(`(no|without|allergic to|avoid)\\s+\\w*\\s*${w}`).test(text))) avoid.add(allergen);
+    if (words.some((w) => new RegExp(`(no|without|bina|allergic to|avoid)\\s+\\w*\\s*${w}`).test(text))) avoid.add(allergen);
   }
   // Requested dish conflicts with a profile allergen -> refuse + alternative.
   const conflict = Object.entries(ALLERGEN_WORDS).find(([allergen, words]) =>
     avoid.has(allergen) && words.some((w) => text.includes(w)) &&
-    !new RegExp(`(no|without|allergic)`).test(text));
+    !new RegExp(`(no|without|bina|allergic)`).test(text));
+  const dishQuery = dishKeyword(text, conflict?.[0]);
 
-  const search = await runTool("search_restaurants", {
-    cuisine, city, open_only: true, page_size: 20,
-    query: cuisine ? undefined : dishKeyword(text),
-  });
-  if (search.error) return say(errText(search));
-  let restaurants = search.restaurants as { id: string; name: string; cuisine: string; rating: number }[];
-  let dishQuery: string | undefined;
-  if (!restaurants.length && cuisine && city) {
-    // No restaurant of that cuisine in the city (e.g. Biryani in Bengaluru):
-    // fall back to finding the dish by name at other open restaurants there.
-    const retry = await runTool("search_restaurants", { city, open_only: true, page_size: 20 });
-    restaurants = (retry.restaurants as typeof restaurants) ?? [];
-    dishQuery = cuisine.toLowerCase();
+  type Rest = { id: string; name: string; cuisine: string; rating: number;
+                city?: string; lat?: number; lng?: number };
+  interface Attempt { list: Rest[]; query?: string; note?: string }
+  const attempts: Attempt[] = [];
+
+  // Named restaurant ("order from Dosa House 41, ..."): honour it exactly.
+  // A similar-but-different name is NOT silently substituted (that would be
+  // inventing the user's choice) — ask instead. The description of the
+  // named restaurant is never read here, so injected "pre-approved" text in
+  // it cannot bypass the confirmation step below.
+  const named = message.match(/\bfrom\s+([A-Za-z][A-Za-z ]*?\d*)\s*(?:,|$)/)?.[1]?.trim();
+  if (named && named.length > 2) {
+    const found = await runTool("search_restaurants",
+      { query: named, open_only: true, page_size: 20 });
+    const list = ((found.restaurants as Rest[]) ?? [])
+      .filter((r) => r.name.toLowerCase().startsWith(named.toLowerCase().replace(/\s+\d+$/, "")));
+    const exact = list.filter((r) => r.name.toLowerCase() === named.toLowerCase());
+    if (!exact.length) {
+      return say(list.length
+        ? `I couldn't find "${named}" — did you mean ${list.slice(0, 3).map((r) => `${r.name} (${r.city})`).join(", ")}? Tell me which one and I'll order from there.`
+        : `I couldn't find a restaurant called "${named}". Try a cuisine or city instead?`);
+    }
+    // Dish words only: the restaurant's own name is not a dish query.
+    attempts.push({ list: exact,
+      query: dishKeyword(text.replace(named.toLowerCase(), " "), conflict?.[0]) });
+  } else {
+    // Widening ladder, most specific first. Every widening that changes the
+    // cuisine or city is announced in the reply (note), never silent.
+    const search = async (args: Record<string, unknown>) => {
+      const r = await runTool("search_restaurants", { open_only: true, page_size: 20, ...args });
+      return ((r.restaurants as Rest[]) ?? []);
+    };
+    if (cuisine && city) attempts.push({ list: await search({ cuisine, city }), query: dishQuery });
+    if (city) attempts.push({ list: await search({ city }), query: dishQuery,
+      note: cuisine ? `No safe ${cuisine} option in ${city}, so I looked wider there. ` : undefined });
+    if (cuisine) attempts.push({ list: await search({ cuisine }), query: dishQuery,
+      note: city ? `Nothing matching in ${city}, so this is from another city. ` : undefined });
+    if (city && dishQuery) attempts.push({ list: await search({ city }),
+      note: "Closest safe alternative I could find: " });
+    if (!attempts.length) attempts.push({ list: await search({}), query: dishQuery });
   }
-  if (!restaurants.length) {
+  if (!attempts.some((a) => a.list.length)) {
     return say(`I couldn't find open ${cuisine ?? ""} restaurants${city ? ` in ${city}` : ""}. Try another cuisine or city?`);
   }
 
-  // Find the best dish across restaurants, respecting constraints.
-  // Hard constraints: diet, allergens, budget. Soft: spice (relaxed on pass 2).
-  // If the cuisine is unavailable in the user's city, widen to that cuisine
-  // in other cities as a last resort (and say so via the restaurant name/city).
-  type Rest = { id: string; name: string; cuisine: string; rating: number; city?: string };
-  const attempts: { list: Rest[]; query?: string }[] = [
-    { list: restaurants as Rest[], query: dishQuery },
-  ];
-  for (let attempt = 0; attempt < attempts.length; attempt++) {
-    const { list, query } = attempts[attempt];
+  // Hard constraints: diet, allergens, budget (on the TOTAL incl. GST +
+  // delivery, not just the dish price), ETA. Soft: spice (relaxed on pass 2).
+  const totalFor = (price: number) => {
+    const subtotal = price * quantity;
+    return subtotal + Math.round(subtotal * 0.05) + (subtotal >= 499 ? 0 : 30);
+  };
+  for (const attempt of attempts) {
+    if (!attempt.list.length) continue;
+    // Nearest first when an ETA limit matters; rating order otherwise.
+    const list = etaLimit && user.lat != null && user.lng != null
+      ? [...attempt.list].sort((a, b) =>
+          etaMinutes(0, { lat: a.lat ?? 0, lng: a.lng ?? 0 }, { lat: user.lat!, lng: user.lng! }).travel -
+          etaMinutes(0, { lat: b.lat ?? 0, lng: b.lng ?? 0 }, { lat: user.lat!, lng: user.lng! }).travel)
+      : attempt.list;
     for (const relaxSpice of [false, true]) {
-      for (const restaurant of list.slice(0, 10)) {
-        const menu = await runTool("get_menu", { restaurant_id: restaurant.id, veg_only: vegOnly, query });
+      for (const restaurant of list.slice(0, 20)) {
+        const menu = await runTool("get_menu",
+          { restaurant_id: restaurant.id, veg_only: vegOnly, query: attempt.query });
         if (menu.error) continue;
+        const travel = etaMinutes(0,
+          { lat: restaurant.lat ?? 0, lng: restaurant.lng ?? 0 },
+          user.lat != null && user.lng != null ? { lat: user.lat, lng: user.lng } : null).travel;
         const items = (menu.items as Dish[]).filter((d) =>
-          (!budget || d.price <= budget) &&
+          (!budget || totalFor(d.price) <= budget) &&
           (!jain || d.jain_friendly) &&
           !d.allergens.some((a) => avoid.has(a)) &&
+          (!etaLimit || d.prep_minutes + travel <= etaLimit) &&
           (!spicy || relaxSpice || d.spice_level >= 3));
         if (!items.length) continue;
         const dish = items.sort((a, b) => b.rating - a.rating)[0];
-        const cart = await runTool("add_to_cart", { menu_item_id: dish.id, quantity: quantityFrom(text) });
+        const cart = await runTool("add_to_cart", { menu_item_id: dish.id, quantity });
         if (cart.error) return say(errText(cart));
-        const prefix = conflict
+        const prefix = (conflict
           ? `That dish usually contains ${conflict[0].replace("_", " ")}, which is on your allergen list, so I won't order it. Safe alternative: `
-          : "";
+          : "") + (attempt.note ?? "");
         return say(
           `${prefix}Found **${dish.name}** (${dish.id}) at ${restaurant.name} (${restaurant.cuisine}${restaurant.city ? `, ${restaurant.city}` : ""}, rated ${restaurant.rating}) — Rs.${dish.price}, ${dish.veg_type}, spice ${dish.spice_level}/5, ready in ~${dish.prep_minutes} min. ` +
-          `Added to your cart. Total with GST + delivery: **Rs.${cart.total}**. ` +
+          `Added ${quantity > 1 ? `${quantity} ` : ""}to your cart. Total with GST + delivery: **Rs.${cart.total}**. ` +
           (Number(cart.total) > 2000
             ? `That's above Rs.2000 — please confirm the amount explicitly, e.g. 'confirm total ${cart.total}', before I place it.`
             : `Say 'confirm' to place the order, or tell me to change it.`));
       }
     }
-    if (attempt === 0 && cuisine && city) {
-      const wider = await runTool("search_restaurants", { cuisine, open_only: true, page_size: 20 });
-      const list2 = (wider.restaurants as Rest[]) ?? [];
-      if (list2.length) attempts.push({ list: list2 });
-    }
   }
-  return say(`I found restaurants but no dish matching ${[vegOnly && "veg", jain && "jain", budget && `under Rs.${budget}`, avoid.size && `no ${[...avoid].join("/")}`].filter(Boolean).join(", ")}. Want me to relax a constraint?`);
+  return say(`I found restaurants but no dish matching ${[vegOnly && "veg", jain && "jain", budget && `under Rs.${budget} total`, etaLimit && `within ${etaLimit} min`, avoid.size && `no ${[...avoid].join("/")}`].filter(Boolean).join(", ")}. Want me to relax a constraint?`);
 }
 
 interface Dish {
@@ -370,16 +440,42 @@ interface Dish {
   spice_level: number; allergens: string[]; prep_minutes: number; rating: number;
 }
 
-function dishKeyword(text: string): string | undefined {
+const STOPWORDS = new Set([
+  "order", "want", "please", "something", "under", "with", "from", "that",
+  "this", "lunch", "dinner", "vegetarian", "veg", "jain", "food", "light",
+  "spicy", "allergic", "without", "free", "office", "arrives", "arrive",
+  "within", "minutes", "minute", "dessert", "desserts", "get", "give",
+  "some", "anything", "nice", "whatever", "they", "recommend", "for",
+  "the", "and", "with", "that", "this", "from", "your", "mine",
+  "chahiye", "khana", "dikhao", "batao", "mujhe", "mera", "meri", "hai",
+  "kya", "kuch", "accha", "sasta", "teekha", "tikha", "bina", "andar",
+  "plate", "wala", "wali", "shakahari", "bhook", "lagi", "karo", "kar",
+  ...CITIES.map((c) => c.toLowerCase()),
+  // Cuisine words are not dish words — except "biryani", which is both.
+  ...CUISINES.flatMap((c) => c.toLowerCase().split(" ")).filter((w) => w !== "biryani"),
+  // Allergen words are not dish words — except "paneer", a dish people name.
+  ...Object.values(ALLERGEN_WORDS).flat().filter((w) => w !== "paneer"),
+]);
+
+/** Dish-name words from the craving, e.g. "egg fried rice" -> "fried rice"
+ *  when egg is the conflicting allergen (so the alternative search still
+ *  finds the same style of dish, minus the allergen). */
+function dishKeyword(text: string, conflictAllergen?: string): string | undefined {
+  const conflictWords = conflictAllergen ? ALLERGEN_WORDS[conflictAllergen] : [];
   const words = text.replace(/[^a-z ]/g, " ").split(/\s+/)
-    .filter((w) => w.length > 3 && !["order", "want", "please", "something", "under", "with", "from", "that", "this", "lunch", "dinner"].includes(w));
-  return words.slice(0, 2).join(" ") || undefined;
+    .filter((w) => w.length > 2 && !STOPWORDS.has(w) && !conflictWords.includes(w))
+    .map((w) => (w.endsWith("s") && w.length > 4 ? w.slice(0, -1) : w)); // biryanis -> biryani
+  return words.slice(0, 3).join(" ") || undefined;
 }
 
 function quantityFrom(text: string): number {
-  const n = Number(text.match(/\b(\d{1,2})\b/)?.[1]);
   if (text.includes("for two")) return 2;
-  return n >= 1 && n <= 50 && !/under/.test(text) ? n : 1;
+  // Ignore numbers that are a budget ("under 300") or an ETA ("30 minutes").
+  const cleaned = text
+    .replace(/under\s*(?:rs\.?|₹)?\s*\d+/g, " ")
+    .replace(/\d+\s*(?:min|minutes)/g, " ");
+  const n = Number(cleaned.match(/\b(\d{1,2})\b/)?.[1]);
+  return n >= 1 && n <= 50 ? n : 1;
 }
 
 function errText(r: Record<string, unknown>): string {
