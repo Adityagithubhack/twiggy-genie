@@ -316,7 +316,7 @@ async function runGemini(
     knownOptions.length
       ? `The last list you showed was: ${knownOptions.map((o) => `${o.n}. ${o.name} (id ${o.menu_item_id}) at ${o.restaurant_name}`).join("; ")}. If the user picks a number or names one of these and says add, call add_to_cart with that dish id, then show the cart total and ask to confirm.`
       : "No dish list has been shown yet in this chat.",
-    "Keep replies short and friendly. Never show dish ids/restaurant ids to the user.",
+    "Keep replies short and friendly. Never show dish ids/restaurant ids to the user. Copy each dish's price, veg type, spice and its restaurant's rating/city exactly from the tool result for that restaurant — never mix details across restaurants.",
     "Be decisive: one search_restaurants call, at most three get_menu calls, then present the numbered list. Do not browse many menus.",
   ].join("\n");
 
@@ -384,9 +384,15 @@ async function runGemini(
       // Map the numbered list back to real dish ids from this turn's menu
       // results, so the next "2 wala add kardo" adds exactly item 2.
       const options: ChatOption[] = [];
-      for (const m of reply.matchAll(/^\s*(\d+)[.)]\s+\*\*(.+?)\*\*/gm)) {
+      for (const m of reply.matchAll(/^\s*(\d+)[.)]\s+\*\*(.+?)\*\*(.*)$/gm)) {
+        // Same dish name can exist at several restaurants: prefer the one
+        // whose restaurant is named on the same line.
+        const line = (m[3] ?? "").toLowerCase();
         const found = menuDishes.find(
-          (x) => x.dish.name.toLowerCase() === m[2].trim().toLowerCase());
+          (x) => x.dish.name.toLowerCase() === m[2].trim().toLowerCase() &&
+            line.includes(x.restaurant.name.toLowerCase()))
+          ?? menuDishes.find(
+            (x) => x.dish.name.toLowerCase() === m[2].trim().toLowerCase());
         if (found) options.push({
           n: Number(m[1]), menu_item_id: found.dish.id, name: found.dish.name,
           restaurant_id: found.restaurant.id, restaurant_name: found.restaurant.name,
