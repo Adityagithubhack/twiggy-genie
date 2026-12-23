@@ -571,7 +571,7 @@ async function runFallback(
     { lat: r.lat ?? 0, lng: r.lng ?? 0 },
     user.lat != null && user.lng != null ? { lat: user.lat, lng: user.lng } : null).travel;
 
-  interface Candidate { dish: Dish; restaurant: Rest; exact: boolean }
+  interface Candidate { dish: Dish; restaurant: Rest; exact: boolean; score: number }
   const passes = (d: Dish, r: Rest, relaxSpice: boolean) =>
     (!budget || totalFor(d.price, r.id) <= budget) &&
     (!jain || d.jain_friendly) &&
@@ -586,33 +586,55 @@ async function runFallback(
    */
   const menuCache = new Map<string, Record<string, unknown>>();
   const gather = async (
-    pool: Rest[], queries: (string | undefined)[], relaxSpice: boolean,
+    pool: Rest[], queries: { q?: string; score: number }[], relaxSpice: boolean,
   ): Promise<Candidate[]> => {
     const ordered = nearMe || etaLimit
       ? [...pool].sort((a, b) => travelTo(a) - travelTo(b) || b.rating - a.rating)
       : pool;
     const found: Candidate[] = [];
-    const seen = new Set<string>();
     for (const restaurant of ordered.slice(0, 20)) {
-      for (const q of queries) {
-        const cacheKey = `${restaurant.id}|${vegOnly}|${q ?? ""}`;
-        let menu = menuCache.get(cacheKey);
-        if (!menu) {
-          menu = await runTool("get_menu",
-            { restaurant_id: restaurant.id, veg_only: vegOnly, query: q });
-          menuCache.set(cacheKey, menu);
-        }
-        if (menu.error) continue;
-        for (const dish of menu.items as Dish[]) {
-          if (seen.has(dish.id) || !passes(dish, restaurant, relaxSpice)) continue;
-          seen.add(dish.id);
-          const name = dish.name.toLowerCase();
-          const exact = !!dishQuery &&
-            dishQuery.split(" ").every((w) => name.split(/[^a-z]+/).includes(w));
-          found.push({ dish, restaurant, exact });
-        }
+      // One full-menu call per restaurant (cached); query matching is local,
+      // so a closest-match scan is not 5 menu calls per restaurant.
+      const cacheKey = `${restaurant.id}|${vegOnly}`;
+      let menu = menuCache.get(cacheKey);
+      if (!menu) {
+        menu = await runTool("get_menu",
+          { restaurant_id: restaurant.id, veg_only: vegOnly });
+        menuCache.set(cacheKey, menu);
       }
-      if (found.length >= 10) break;
+      if (menu.error) continue;
+      for (const dish of menu.items as Dish[]) {
+        if (!passes(dish, restaurant, relaxSpice)) continue;
+        const name = dish.name.toLowerCase();
+        const exact = !!dishQuery &&
+          dishQuery.split(" ").every((w) => name.split(/[^a-z]+/).includes(w));
+        // Relevance: exact > synonym (chaap -> paneer tikka) > searched
+        // word as a whole token > substring only ("malai" in "rasmalai"
+        // is a dessert, not a closest match for malai chaap).
+        let relevance = -1;
+        for (const { q, score } of queries) {
+          if (!q) { relevance = Math.max(relevance, score); continue; }
+          if (!name.includes(q)) continue;
+          const tokenHit = q.split(" ")
+            .every((w) => name.split(/[^a-z]+/).includes(w));
+          relevance = Math.max(relevance, tokenHit ? score : 0);
+        }
+        if (relevance < 0) continue;
+        if (exact) relevance = 3;
+        const prev = found.findIndex((c) => c.dish.id === dish.id);
+        if (prev >= 0) {
+          if (relevance > found[prev].score) {
+            found[prev] = { dish, restaurant, exact, score: relevance };
+          }
+          continue;
+        }
+        found.push({ dish, restaurant, exact, score: relevance });
+      }
+      // Stop once the list is full of relevant, distinct choices.
+      const goodNames = new Set(found.filter((c) => c.score >= 2)
+        .map((c) => c.dish.name.toLowerCase().replace(/\(.*\)/, "").trim()));
+      if (goodNames.size >= 5) break;
+      if (!queries.some((x) => x.score >= 2) && found.length >= 10) break;
     }
     return found;
   };
@@ -621,7 +643,7 @@ async function runFallback(
    *  at most 2 per restaurant, no duplicate dish names. */
   const pickTop = (cands: Candidate[]): Candidate[] => {
     const sorted = [...cands].sort((a, b) =>
-      Number(b.exact) - Number(a.exact) ||
+      Number(b.exact) - Number(a.exact) || b.score - a.score ||
       (nearMe ? travelTo(a.restaurant) - travelTo(b.restaurant) : 0) ||
       b.dish.rating - a.dish.rating || b.restaurant.rating - a.restaurant.rating ||
       a.dish.price - b.dish.price);
@@ -630,9 +652,11 @@ async function runFallback(
     const names = new Set<string>();
     for (const c of sorted) {
       if (out.length >= 5) break;
-      if (names.has(c.dish.name.toLowerCase())) continue;
+      // "Rasmalai (Large)" and "Rasmalai" are one choice, not two.
+      const baseName = c.dish.name.toLowerCase().replace(/\(.*\)/, "").trim();
+      if (names.has(baseName)) continue;
       if ((perRest.get(c.restaurant.id) ?? 0) >= 2) continue;
-      names.add(c.dish.name.toLowerCase());
+      names.add(baseName);
       perRest.set(c.restaurant.id, (perRest.get(c.restaurant.id) ?? 0) + 1);
       out.push(c);
     }
@@ -692,7 +716,7 @@ async function runFallback(
     }
     const query = dishKeyword(text.replace(named.toLowerCase(), " "), conflict?.[0]);
     for (const relaxSpice of [false, true]) {
-      const cands = await gather(exactRest, [query], relaxSpice);
+      const cands = await gather(exactRest, [{ q: query, score: 2 }], relaxSpice);
       if (cands.length) {
         return present(cands,
           `${conflictPrefix}${exactRest[0].name} (${exactRest[0].city}) ke options:`);
@@ -723,17 +747,18 @@ async function runFallback(
   // (dataset has no chaap at all — paneer tikka/kebab are the honest
   // closest, labelled as such, never silently substituted).
   const closestQueries = dishQuery
-    ? [...new Set([
-        ...dishQuery.split(" ").flatMap((w) => SYNONYMS[w] ?? []),
-        ...dishQuery.split(" "),
-      ])]
+    ? [
+        ...dishQuery.split(" ").flatMap((w) => SYNONYMS[w] ?? [])
+          .map((q) => ({ q, score: 2 })),
+        ...dishQuery.split(" ").map((q) => ({ q, score: 1 })),
+      ]
     : [];
 
   for (const pool of pools) {
     if (!pool.list.length) continue;
     for (const relaxSpice of [false, true]) {
       if (dishQuery) {
-        const exact = (await gather(pool.list, [dishQuery], relaxSpice))
+        const exact = (await gather(pool.list, [{ q: dishQuery, score: 3 }], relaxSpice))
           .filter((c) => c.exact);
         if (exact.length) {
           return present(exact,
@@ -746,14 +771,14 @@ async function runFallback(
             return present(closest,
               `${conflictPrefix}${city} me **${dishQuery}** exact nahi mila — closest options ye hain${nearNote}:`);
           }
-          const generic = await gather(pool.list, [undefined], relaxSpice);
+          const generic = await gather(pool.list, [{ score: 1 }], relaxSpice);
           if (generic.length) {
             return present(generic,
               `${conflictPrefix}${city} me **${dishQuery}** exact nahi mila — safe options ye hain${nearNote}:`);
           }
         }
       } else {
-        const cands = await gather(pool.list, [undefined], relaxSpice);
+        const cands = await gather(pool.list, [{ score: 1 }], relaxSpice);
         if (cands.length) {
           const what = [cuisine, vegOnly && "veg", jain && "jain",
             budget && `under Rs.${budget} total`].filter(Boolean).join(", ");

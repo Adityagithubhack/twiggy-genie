@@ -38,6 +38,8 @@ test("chat: exact dish missing in city -> honest closest list, no auto-add", asy
   assert.match(reply, /closest/i);
   assert.ok(options.length >= 2 && options.length <= 5, "numbered list");
   assert.ok(options.every((o) => o.city === "Delhi"), "closest are in Delhi");
+  assert.match(options[0].name, /paneer tikka|kebab/i,
+    "synonym closest first, not rasmalai dessert");
   assert.ok(!/\(D\d{4}\)/.test(reply), "no dish ids cluttering the reply");
   assert.equal((await viewCart(user)).item_count, 0, "nothing auto-added");
 });
