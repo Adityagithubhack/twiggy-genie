@@ -100,3 +100,17 @@ test("llm failure after read-only tools falls back instead of empty reply", asyn
     delete process.env.LLM_API_KEY;
   }
 });
+
+test("budget-aware: items already in the cart count towards the budget", async () => {
+  const user = await makeUser(pool, { diet: "veg", allergens: ["peanut"] });
+  const { addToCart } = await import("../lib/commerce");
+  const { dishWhere } = await import("./helpers");
+  const pricey = await dishWhere(pool,
+    "r.is_open = true AND r.city = 'Bengaluru' AND mi.price_paise > 30000 AND mi.veg_type = 'veg'");
+  await addToCart(user, pricey.id, 1); // cart already near the Rs.400 budget
+  const { orderId } = await chat(
+    user, "mujhe teekha shakahari khana chahiye, bina peanut, 400 ke andar, Bengaluru me");
+  assert.equal(orderId, null);
+  const cart = await viewCart(user);
+  assert.ok(cart.total <= 400, `final total ${cart.total} must respect the budget`);
+});

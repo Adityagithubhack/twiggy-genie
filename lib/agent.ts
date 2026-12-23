@@ -425,8 +425,15 @@ async function runFallback(
 
   // Hard constraints: diet, allergens, budget (on the TOTAL incl. GST +
   // delivery, not just the dish price), ETA. Soft: spice (relaxed on pass 2).
-  const totalFor = (price: number) => {
-    const subtotal = price * quantity;
+  // Budget is on the final cart total: items already in the cart count
+  // too (unless the new dish is from another restaurant, which resets it).
+  const existingCart = await runTool("view_cart");
+  const existingSubtotal = Number(existingCart.subtotal ?? 0);
+  const existingRestaurantId =
+    (existingCart.restaurant as { id?: string } | null)?.id;
+  const totalFor = (price: number, restaurantId: string) => {
+    const subtotal = price * quantity +
+      (existingRestaurantId === restaurantId ? existingSubtotal : 0);
     return subtotal + Math.round(subtotal * 0.05) + (subtotal >= 499 ? 0 : 30);
   };
   for (const attempt of attempts) {
@@ -446,7 +453,7 @@ async function runFallback(
           { lat: restaurant.lat ?? 0, lng: restaurant.lng ?? 0 },
           user.lat != null && user.lng != null ? { lat: user.lat, lng: user.lng } : null).travel;
         const items = (menu.items as Dish[]).filter((d) =>
-          (!budget || totalFor(d.price) <= budget) &&
+          (!budget || totalFor(d.price, restaurant.id) <= budget) &&
           (!jain || d.jain_friendly) &&
           !d.allergens.some((a) => avoid.has(a)) &&
           (!etaLimit || d.prep_minutes + travel <= etaLimit) &&
