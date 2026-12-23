@@ -3,6 +3,9 @@ import { runAgent, type AgentEvent } from "@/lib/agent";
 import { errorBody, unauthorized } from "@/lib/errors";
 
 export const runtime = "nodejs";
+// Chat may run several LLM/tool steps; give it the full minute so the
+// stream is not cut mid-turn (the agent bounds each LLM call itself).
+export const maxDuration = 60;
 
 /**
  * POST /api/chat { message, history?, last_order_id? } (bearer auth)

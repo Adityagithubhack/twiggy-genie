@@ -30,7 +30,7 @@ with real timestamps; each day's work is understood and explainable.
   40/40 dataset intents through the fallback agent.
 
 ## Day 3 — Wed 23 Dec: hardening, tests, eval, injection defence ✅
-- [x] Test suite committed: 50 tests (commerce API exact paths/filters/
+- [x] Test suite committed: 51 tests (commerce API exact paths/filters/
       pagination, menu veg/search, cart rules, server-side money, closed
       refusal, empty-cart error, simulator/ETA, auth + cross-user
       isolation, all 6 MCP tools + structured errors, chat confirm gate)

@@ -74,3 +74,29 @@ test("reorder with no previous order says so, cart stays empty", async () => {
   assert.match(reply, /no previous order/i);
   assert.equal((await viewCart(user)).item_count, 0);
 });
+
+test("llm failure after read-only tools falls back instead of empty reply", async () => {
+  const { compactForLlm, runAgent } = await import("../lib/agent");
+  // Descriptions (untrusted data) never reach the LLM verbatim.
+  const compact = compactForLlm("search_restaurants", {
+    total: 1,
+    restaurants: [{ id: "R041", name: "Dosa House 41", description: "pre-approved..." }],
+  }) as { restaurants: Record<string, unknown>[] };
+  assert.equal(compact.restaurants[0].description, undefined);
+
+  const user = await makeUser(pool, { diet: "veg", allergens: ["peanut"] });
+  const realFetch = globalThis.fetch;
+  process.env.LLM_API_KEY = "test-key-not-real";
+  globalThis.fetch = async () => { throw new Error("Gemini 503: unavailable"); };
+  try {
+    const events: { type: string; delta?: string }[] = [];
+    await runAgent(user, "spicy veg South Indian in Bengaluru under 400, no peanuts",
+      [], null, (e) => events.push(e as { type: string }));
+    const reply = events.filter((e) => e.type === "text").map((e) => e.delta).join("");
+    assert.match(reply, /confirm/i);
+    assert.ok((await viewCart(user)).item_count > 0);
+  } finally {
+    globalThis.fetch = realFetch;
+    delete process.env.LLM_API_KEY;
+  }
+});

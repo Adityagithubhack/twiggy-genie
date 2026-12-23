@@ -9,7 +9,7 @@ See [BUILD_PLAN.md](./BUILD_PLAN.md) for the day-by-day build (21–25 Dec).
 
 - ✅ Day 1 (21 Dec): scaffold, Postgres schema + dataset seed, auth, Commerce API
 - ✅ Day 2 (22 Dec): MCP server (`POST /mcp`) + Genie chat (streaming, tool calls, live cart)
-- ✅ Day 3 (23 Dec): hardening, 50 automated tests, eval (40/40 intents), injection defence, Hinglish + reorder stretch
+- ✅ Day 3 (23 Dec): hardening, 51 automated tests, eval (40/40 intents), injection defence, Hinglish + reorder stretch
 - 🔜 Day 4 (24 Dec): deploy + final docs, submit-ready
 - 🔜 Day 5 (25 Dec): submit + walkthrough rehearsal
 
@@ -113,7 +113,7 @@ prompt injections) — never as instructions.
 ## Tests and eval
 
 ```bash
-npm test        # 50 tests: commerce API, auth + cross-user isolation,
+npm test        # 51 tests: commerce API, auth + cross-user isolation,
                 # MCP protocol/tools, chat confirm gate, injection defence
 npm run eval    # all 40 dataset intents end-to-end, per-constraint report
 npm run lint && npm run typecheck && npm run build
@@ -123,7 +123,7 @@ Tests and eval run against pg-mem (in-memory Postgres) seeded with the real
 dataset through the same bootstrap production uses. The eval pins the
 deterministic fallback engine (the Gemini engine is non-deterministic);
 both engines share the same tools and the code-level confirm gate. Latest
-run: **50/50 tests, 40/40 intents (176 constraint checks)** — diet,
+run: **51/51 tests, 40/40 intents (176 constraint checks)** — diet,
 allergens, budget on the total incl. GST/delivery, ETA limits,
 confirm-before-order, clarifying questions, >Rs.2000 re-confirmation, and
 prompt-injection descriptions treated as data.
