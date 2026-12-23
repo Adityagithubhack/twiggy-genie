@@ -12,6 +12,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 interface Step { icon: string; label: string; state: "running" | "done" | "error"; tool: string }
 interface Msg { role: "user" | "assistant"; text: string; steps?: Step[] }
+interface ChatOption {
+  n: number; menu_item_id: string; name: string; restaurant_id: string;
+  restaurant_name: string; city?: string; price: number; quantity: number;
+}
 interface CartItem {
   cart_item_id: number; id: string; name: string; quantity: number;
   line_total: number; price: number; veg_type: string; spice_level?: number;
@@ -55,6 +59,7 @@ function stepStart(name: string, args: Record<string, unknown>): { icon: string;
 /** Friendly label for a finished tool call, derived from the server summary. */
 function stepDone(name: string, ok: boolean, summary: string): { icon: string; label: string } {
   if (!ok) {
+    if (/add not requested/i.test(summary)) return { icon: "⏸️", label: "Waiting for you to pick from the list" };
     if (/confirmation/i.test(summary)) return { icon: "⏸️", label: "Waiting for your confirmation before ordering" };
     return { icon: "⚠️", label: "That step hit a snag — trying another way" };
   }
@@ -95,12 +100,13 @@ export default function Home() {
   const [password, setPassword] = useState("demo1234");
   const [loginError, setLoginError] = useState("");
   const [messages, setMessages] = useState<Msg[]>([
-    { role: "assistant", text: "Hi, I'm Genie 🧞 Tell me a craving — cuisine, city, budget, veg/non-veg — and I'll find a dish, fill your cart, and (only after you confirm) place the order." },
+    { role: "assistant", text: "Hi, I'm Genie 🧞 Tell me a craving — dish, city (or 'near me'), budget, veg/non-veg — and I'll show a numbered list of matching dishes. Bolo '2 wala add kardo' to add one; I never add or order by myself." },
   ]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [cartBusy, setCartBusy] = useState(false);
   const [cart, setCart] = useState<Cart | null>(null);
+  const [lastOptions, setLastOptions] = useState<ChatOption[]>([]);
   const [order, setOrder] = useState<Order | null>(null);
   const [dbDown, setDbDown] = useState(false);
   const logRef = useRef<HTMLDivElement>(null);
@@ -219,7 +225,7 @@ export default function Home() {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-        body: JSON.stringify({ message, history, last_order_id: order?.order_id ?? null }),
+        body: JSON.stringify({ message, history, last_order_id: order?.order_id ?? null, last_options: lastOptions }),
       });
       const reader = res.body!.getReader();
       const decoder = new TextDecoder();
@@ -247,6 +253,8 @@ export default function Home() {
               if (i >= 0 && steps[i].state === "running") steps[i] = doneStep; else steps.push(doneStep);
               return { ...m, steps };
             });
+          } else if (event.type === "options") {
+            setLastOptions(event.options ?? []);
           } else if (event.type === "order") {
             refreshOrder(token, event.order_id);
           } else if (event.type === "error") {
@@ -269,7 +277,7 @@ export default function Home() {
       <header className="hero">
         <div className="hero-text">
           <h1>Twiggy <span>Genie</span> 🧞</h1>
-          <p>Order food from any AI assistant, over MCP. Tell Genie a craving — it searches, fills your cart, and orders only after you confirm.</p>
+          <p>Order food from any AI assistant, over MCP. Tell Genie a craving — it shows a numbered list, you pick by number (2 wala add kardo), and it orders only after you confirm.</p>
           <div className="hero-chips">
             <span>🍴 120 restaurants</span><span>🍛 3,000 dishes</span><span>🏙️ 6 cities</span><span>🔌 MCP-ready</span>
           </div>
@@ -300,7 +308,11 @@ export default function Home() {
               <div key={i} className={`turn ${m.role}`}>
                 {m.steps && m.steps.length > 0 && (
                   <ul className="steps-list" aria-label="What Genie is doing">
-                    {m.steps.map((s, j) => (
+                    {(m.steps.length > 7
+                      ? [...m.steps.slice(0, 3),
+                         { icon: "…", label: `${m.steps.length - 6} more steps`, state: "done" as const, tool: "more" },
+                         ...m.steps.slice(-3)]
+                      : m.steps).map((s, j) => (
                       <li key={j} className={`step ${s.state}`}>
                         <span className="step-icon">{s.state === "running" ? <span className="spinner" /> : s.icon}</span>
                         <span>{s.label}</span>

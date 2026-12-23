@@ -47,6 +47,11 @@ with real timestamps; each day's work is understood and explainable.
 - [x] Stretch (mandatory green first): budget-total-aware ordering,
       Hinglish chat, reorder — all confirm-first
 - [x] Lint + typecheck + build clean
+- [x] List-first chat flow (Acha's live feedback): numbered matching-dish
+      list per city, honest closest list when exact dish absent, add only
+      on explicit pick ("2 wala add kardo") via code-level add gate in
+      chat (MCP/REST ungated), near-me via profile city/area mapping;
+      eval two-turn (list -> pick), 59 tests, 249 eval checks
 
 ## Day 4 — Thu 24 Dec: deploy polish + docs, submit-ready
 - [ ] Deploy to Vercel + Neon Postgres, seed production DB, incognito test

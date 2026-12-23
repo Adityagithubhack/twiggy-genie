@@ -12,7 +12,7 @@ import type { Pool } from "pg";
 import { __setPoolForTests } from "../lib/db";
 import { hashPassword, type AuthUser } from "../lib/auth";
 import { searchRestaurants } from "../lib/commerce";
-import { runAgent, type AgentEvent } from "../lib/agent";
+import { runAgent, type AgentEvent, type ChatOption } from "../lib/agent";
 import { POST as login } from "../app/api/auth/login/route";
 
 export async function setupDb(): Promise<Pool> {
@@ -94,7 +94,7 @@ export async function dishWhere(
 /** Run one chat turn, collecting events + the streamed reply text. */
 export async function chat(
   user: AuthUser, message: string, lastOrderId: number | null = null,
-): Promise<{ events: AgentEvent[]; reply: string; orderId: number | null }> {
+): Promise<{ events: AgentEvent[]; reply: string; orderId: number | null; options: ChatOption[] }> {
   const events: AgentEvent[] = [];
   await runAgent(user, message, [], lastOrderId, (e) => events.push(e));
   const reply = events
@@ -102,5 +102,8 @@ export async function chat(
     .map((e) => e.delta).join("");
   const order = events.find(
     (e): e is Extract<AgentEvent, { type: "order" }> => e.type === "order");
-  return { events, reply, orderId: order?.order_id ?? null };
+  const options = events
+    .filter((e): e is Extract<AgentEvent, { type: "options" }> => e.type === "options")
+    .at(-1)?.options ?? [];
+  return { events, reply, orderId: order?.order_id ?? null, options };
 }

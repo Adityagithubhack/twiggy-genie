@@ -27,7 +27,10 @@ test("hinglish craving: teekha shakahari, bina peanut, budget ke andar", async (
   const { reply, orderId } = await chat(
     user, "mujhe teekha shakahari khana chahiye, bina peanut, 400 ke andar, Bengaluru me");
   assert.equal(orderId, null);
-  assert.match(reply, /confirm/i);
+  assert.match(reply, /^1\. \*\*/m, "numbered list first");
+  assert.equal((await viewCart(user)).item_count, 0, "no auto-add");
+  const picked = await chat(user, "1 wala add kardo");
+  assert.match(picked.reply, /confirm/i);
   const cart = await viewCart(user);
   assert.ok(cart.item_count > 0);
   assert.ok(cart.total <= 400, `total ${cart.total}`);
@@ -53,6 +56,8 @@ test("reorder: rebuilds last order into cart, still confirm-first", async () => 
   const user = await makeUser(pool, { city: "Delhi", lat: 28.6139, lng: 77.209 });
   const first = await chat(user, "chicken biryani for two in Delhi");
   assert.equal(first.orderId, null);
+  assert.equal((await viewCart(user)).item_count, 0, "list first, no auto-add");
+  await chat(user, "1 wala add kardo");
   const placed = await chat(user, "confirm");
   assert.ok(placed.orderId);
   assert.equal((await viewCart(user)).item_count, 0);
@@ -93,7 +98,10 @@ test("llm failure after read-only tools falls back instead of empty reply", asyn
     await runAgent(user, "spicy veg South Indian in Bengaluru under 400, no peanuts",
       [], null, (e) => events.push(e as { type: string }));
     const reply = events.filter((e) => e.type === "text").map((e) => e.delta).join("");
-    assert.match(reply, /confirm/i);
+    assert.match(reply, /^1\. \*\*/m, "fallback list, not empty reply");
+    assert.equal((await viewCart(user)).item_count, 0, "no auto-add on fallback");
+    const picked = await chat(user, "1 wala add kardo");
+    assert.match(picked.reply, /confirm/i);
     assert.ok((await viewCart(user)).item_count > 0);
   } finally {
     globalThis.fetch = realFetch;
@@ -111,6 +119,7 @@ test("budget-aware: items already in the cart count towards the budget", async (
   const { orderId } = await chat(
     user, "mujhe teekha shakahari khana chahiye, bina peanut, 400 ke andar, Bengaluru me");
   assert.equal(orderId, null);
+  await chat(user, "1 wala add kardo");
   const cart = await viewCart(user);
   assert.ok(cart.total <= 400, `final total ${cart.total} must respect the budget`);
 });
