@@ -3,17 +3,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 /**
- * Genie web app: streaming chat + visible tool-call activity + live cart panel.
- * Talks to POST /api/chat (NDJSON event stream) and GET /cart for the panel.
- * Login uses the seeded demo accounts (see README); the bearer token is kept
- * in memory + localStorage for the demo.
+ * Genie web app: streaming chat + visible tool activity + live cart panel.
+ * Tool calls are shown as friendly status steps ("Searching restaurants in
+ * Delhi…", "Added to cart") — never raw function names or JSON — while still
+ * making the agent's work visible, as the brief requires.
+ * Talks to POST /api/chat (NDJSON event stream) and the cart endpoints.
  */
 
-interface Msg { role: "user" | "assistant"; text: string }
-interface ToolLine { name: string; detail: string; ok?: boolean }
+interface Step { icon: string; label: string; state: "running" | "done" | "error"; tool: string }
+interface Msg { role: "user" | "assistant"; text: string; steps?: Step[] }
+interface CartItem {
+  cart_item_id: number; id: string; name: string; quantity: number;
+  line_total: number; price: number; veg_type: string; spice_level?: number;
+}
 interface Cart {
   restaurant: { name: string; city: string } | null;
-  items: { cart_item_id: number; name: string; quantity: number; line_total: number; veg_type: string }[];
+  items: CartItem[];
   subtotal: number; tax: number; delivery_fee: number; total: number; item_count: number;
 }
 interface Order {
@@ -22,13 +27,66 @@ interface Order {
 }
 
 const SUGGESTED = [
-  "Spicy veg South Indian in Bengaluru under 400, no peanuts",
-  "Chicken biryani for two in Delhi",
-  "Light jain lunch in Mumbai",
-  "Dessert under 150 in Pune",
-  "Show my cart",
-  "Track my order",
+  "🌶️ Spicy veg South Indian in Bengaluru under 400, no peanuts",
+  "🍗 Chicken biryani for two in Delhi",
+  "🥗 Light jain lunch in Mumbai",
+  "🍮 Dessert under 150 in Pune",
+  "🧺 Show my cart",
+  "🛵 Track my order",
 ];
+const ORDER_STEPS = ["Placed", "Confirmed", "Preparing", "On the way", "Delivered"];
+const FREE_DELIVERY_AT = 499;
+
+/** Friendly label for a tool call starting (args are only used for human context). */
+function stepStart(name: string, args: Record<string, unknown>): { icon: string; label: string } {
+  const city = typeof args.city === "string" && args.city ? ` in ${args.city}` : "";
+  const query = typeof args.query === "string" && args.query ? ` for “${args.query}”` : "";
+  switch (name) {
+    case "search_restaurants": return { icon: "🔍", label: `Searching restaurants${city}${query}…` };
+    case "get_menu": return { icon: "🍽️", label: "Checking the menu…" };
+    case "add_to_cart": return { icon: "🛒", label: "Adding to your cart…" };
+    case "view_cart": return { icon: "🧺", label: "Checking your cart…" };
+    case "place_order": return { icon: "🧾", label: "Placing your order…" };
+    case "track_order": return { icon: "🛵", label: "Tracking your order…" };
+    default: return { icon: "✨", label: "Working on it…" };
+  }
+}
+
+/** Friendly label for a finished tool call, derived from the server summary. */
+function stepDone(name: string, ok: boolean, summary: string): { icon: string; label: string } {
+  if (!ok) {
+    if (/confirmation/i.test(summary)) return { icon: "⏸️", label: "Waiting for your confirmation before ordering" };
+    return { icon: "⚠️", label: "That step hit a snag — trying another way" };
+  }
+  const num = (re: RegExp) => summary.match(re)?.[1];
+  switch (name) {
+    case "search_restaurants": {
+      const n = num(/^(\d+) restaurants/);
+      return n === "0"
+        ? { icon: "🔍", label: "No exact match — widening the search" }
+        : { icon: "✅", label: `Found ${n ?? "some"} restaurants` };
+    }
+    case "get_menu": return { icon: "✅", label: `Menu ready · ${num(/^(\d+) dishes/) ?? "—"} dishes` };
+    case "add_to_cart": return { icon: "✅", label: `Added to cart · total ₹${num(/total Rs\.([\d.]+)/) ?? "—"}` };
+    case "view_cart": return { icon: "✅", label: `Cart checked · ${num(/cart: (\d+)/) ?? "0"} item(s), ₹${num(/total Rs\.([\d.]+)/) ?? "0"}` };
+    case "place_order": return { icon: "🎉", label: `Order placed · ₹${num(/total Rs\.([\d.]+)/) ?? "—"}, ETA ${num(/ETA (\d+)/) ?? "—"} min` };
+    case "track_order": return { icon: "✅", label: `Order is ${num(/: ([a-z_]+),/)?.replaceAll("_", " ") ?? "on its way"}` };
+    default: return { icon: "✅", label: "Done" };
+  }
+}
+
+/** Minimal safe markdown: **bold** only, everything else is plain React text. */
+function renderText(text: string) {
+  return text.split("\n").map((line, li) => (
+    <span key={li}>
+      {line.split(/(\*\*[^*]+\*\*)/g).map((part, pi) =>
+        part.startsWith("**") && part.endsWith("**")
+          ? <strong key={pi}>{part.slice(2, -2)}</strong>
+          : <span key={pi}>{part}</span>)}
+      {li < text.split("\n").length - 1 && <br />}
+    </span>
+  ));
+}
 
 export default function Home() {
   const [token, setToken] = useState<string | null>(null);
@@ -39,16 +97,15 @@ export default function Home() {
   const [messages, setMessages] = useState<Msg[]>([
     { role: "assistant", text: "Hi, I'm Genie 🧞 Tell me a craving — cuisine, city, budget, veg/non-veg — and I'll find a dish, fill your cart, and (only after you confirm) place the order." },
   ]);
-  const [toolLines, setToolLines] = useState<ToolLine[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [cartBusy, setCartBusy] = useState(false);
   const [cart, setCart] = useState<Cart | null>(null);
   const [order, setOrder] = useState<Order | null>(null);
   const [dbDown, setDbDown] = useState(false);
   const logRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight }); }, [messages, toolLines]);
-
+  useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: "smooth" }); }, [messages]);
 
   const refreshCart = useCallback(async (tok: string) => {
     const res = await fetch("/cart", { headers: { authorization: `Bearer ${tok}` } });
@@ -56,7 +113,7 @@ export default function Home() {
     else if (res.status === 503) setDbDown(true);
   }, []);
 
-// Restore a previous demo login so a refresh keeps the cart panel.
+  // Restore a previous demo login so a refresh keeps the cart panel.
   useEffect(() => {
     const saved = localStorage.getItem("twiggy_token");
     const savedName = localStorage.getItem("twiggy_name");
@@ -98,19 +155,65 @@ export default function Home() {
     refreshCart(data.token);
   }
 
-  async function send(text: string) {
-    const message = text.trim();
+  function logout() {
+    setToken(null); setUserName(""); setCart(null); setOrder(null);
+    localStorage.removeItem("twiggy_token");
+    localStorage.removeItem("twiggy_name");
+  }
+
+  /** Cart mutations via the existing endpoints; each returns the fresh cart. */
+  async function cartAction(fn: () => Promise<Response>) {
+    if (!token || cartBusy) return;
+    setCartBusy(true);
+    try {
+      const res = await fn();
+      if (res.ok) setCart(await res.json());
+      else await refreshCart(token);
+    } catch { await refreshCart(token); }
+    finally { setCartBusy(false); }
+  }
+  const auth = () => ({ authorization: `Bearer ${token}` });
+  const removeItem = (item: CartItem) =>
+    cartAction(() => fetch(`/cart/items/${item.cart_item_id}`, { method: "DELETE", headers: auth() }));
+  const clearCart = () => cartAction(async () => {
+    let last: Response | null = null;
+    for (const item of cart?.items ?? []) {
+      last = await fetch(`/cart/items/${item.cart_item_id}`, { method: "DELETE", headers: auth() });
+    }
+    return last ?? fetch("/cart", { headers: auth() });
+  });
+  const changeQty = (item: CartItem, delta: number) => cartAction(async () => {
+    if (delta > 0) {
+      return fetch("/cart/items", {
+        method: "POST", headers: { ...auth(), "content-type": "application/json" },
+        body: JSON.stringify({ menu_item_id: item.id, quantity: 1 }),
+      });
+    }
+    // No decrement endpoint: remove the line, re-add one fewer (same restaurant).
+    const del = await fetch(`/cart/items/${item.cart_item_id}`, { method: "DELETE", headers: auth() });
+    if (!del.ok || item.quantity <= 1) return del;
+    return fetch("/cart/items", {
+      method: "POST", headers: { ...auth(), "content-type": "application/json" },
+      body: JSON.stringify({ menu_item_id: item.id, quantity: item.quantity - 1 }),
+    });
+  });
+
+  function patchLast(fn: (m: Msg) => Msg) {
+    setMessages((m) => { const copy = [...m]; copy[copy.length - 1] = fn(copy[copy.length - 1]); return copy; });
+  }
+
+  async function send(raw: string) {
+    const message = (SUGGESTED.includes(raw) ? raw.replace(/^\S+\s+/, "") : raw).trim(); // strip prompt emoji
     if (!message || busy) return;
     if (!token) {
       setMessages((m) => [...m, { role: "user", text: message },
-        { role: "assistant", text: "Log in first with a demo account (right panel) so I know whose cart to fill." }]);
+        { role: "assistant", text: "Log in first with a demo account so I know whose cart to fill." }]);
       return;
     }
     setBusy(true);
     setInput("");
-    setToolLines([]);
-    const history = messages.slice(-8);
-    setMessages((m) => [...m, { role: "user", text: message }, { role: "assistant", text: "" }]);
+    const history = messages.slice(-8).map(({ role, text }) => ({ role, text }));
+    setMessages((m) => [...m, { role: "user", text: message }, { role: "assistant", text: "", steps: [] }]);
 
     try {
       const res = await fetch("/api/chat", {
@@ -131,67 +234,87 @@ export default function Home() {
           if (!line.trim()) continue;
           const event = JSON.parse(line);
           if (event.type === "text") {
-            setMessages((m) => {
-              const copy = [...m];
-              copy[copy.length - 1] = { role: "assistant", text: copy[copy.length - 1].text + event.delta };
-              return copy;
-            });
+            patchLast((m) => ({ ...m, text: m.text + event.delta }));
           } else if (event.type === "tool_call") {
-            setToolLines((t) => [...t, { name: event.name, detail: JSON.stringify(event.args) }]);
+            const s = stepStart(event.name, event.args ?? {});
+            patchLast((m) => ({ ...m, steps: [...(m.steps ?? []), { ...s, state: "running", tool: event.name }] }));
           } else if (event.type === "tool_result") {
-            setToolLines((t) => [...t, { name: `↳ ${event.name}`, detail: event.summary, ok: event.ok }]);
+            const s = stepDone(event.name, event.ok, event.summary ?? "");
+            patchLast((m) => {
+              const steps = [...(m.steps ?? [])];
+              const i = steps.map((x) => x.tool).lastIndexOf(event.name);
+              const doneStep: Step = { ...s, state: event.ok ? "done" : "error", tool: event.name };
+              if (i >= 0 && steps[i].state === "running") steps[i] = doneStep; else steps.push(doneStep);
+              return { ...m, steps };
+            });
           } else if (event.type === "order") {
             refreshOrder(token, event.order_id);
           } else if (event.type === "error") {
-            setMessages((m) => {
-              const copy = [...m];
-              copy[copy.length - 1] = { role: "assistant", text: event.message };
-              return copy;
-            });
+            patchLast((m) => ({ ...m, text: event.message }));
           }
         }
       }
     } catch {
-      setMessages((m) => {
-        const copy = [...m];
-        copy[copy.length - 1] = { role: "assistant", text: "Network hiccup — please try again." };
-        return copy;
-      });
+      patchLast((m) => ({ ...m, text: m.text || "Network hiccup — please try again." }));
     } finally {
       setBusy(false);
       refreshCart(token);
     }
   }
 
+  const toFreeDelivery = cart ? Math.max(0, FREE_DELIVERY_AT - cart.subtotal) : FREE_DELIVERY_AT;
+
   return (
     <main className="shell">
-      <header className="top">
-        <h1>Twiggy <span>Genie</span> 🧞</h1>
-        <p>Order food from any AI assistant, over MCP.</p>
-        {userName && <span className="badge">Signed in as {userName}</span>}
+      <header className="hero">
+        <div className="hero-text">
+          <h1>Twiggy <span>Genie</span> 🧞</h1>
+          <p>Order food from any AI assistant, over MCP. Tell Genie a craving — it searches, fills your cart, and orders only after you confirm.</p>
+          <div className="hero-chips">
+            <span>🍴 120 restaurants</span><span>🍛 3,000 dishes</span><span>🏙️ 6 cities</span><span>🔌 MCP-ready</span>
+          </div>
+        </div>
+        {userName && (
+          <div className="hero-user">
+            <span className="badge">👋 {userName}</span>
+            <button className="ghost" onClick={logout}>Log out</button>
+          </div>
+        )}
       </header>
 
       {dbDown && (
-        <div className="card" style={{ marginTop: 16 }}>
+        <div className="card warn">
           <strong>Database not configured yet.</strong>
           <p className="muted">Set <code>DATABASE_URL</code> (Neon Postgres) and run <code>npm run seed</code> — see README. The UI still renders; ordering needs the DB.</p>
         </div>
       )}
 
       <div className="grid">
-        <section className="card">
-          <h2>Genie chat</h2>
+        <section className="card chat-card">
+          <div className="card-head">
+            <h2>🧞 Genie chat</h2>
+            <span className="live-dot" aria-label="live" />
+          </div>
           <div className="chatlog" ref={logRef}>
             {messages.map((m, i) => (
-              <div key={i} className={`msg ${m.role}`}>{m.text || (busy ? "…" : "")}</div>
-            ))}
-            {toolLines.length > 0 && (
-              <div className="tools" aria-label="Tool call activity">
-                {toolLines.map((t, i) => (
-                  <div key={i} className={t.ok ? "ok" : ""}>⚙ {t.name} {t.detail}</div>
-                ))}
+              <div key={i} className={`turn ${m.role}`}>
+                {m.steps && m.steps.length > 0 && (
+                  <ul className="steps-list" aria-label="What Genie is doing">
+                    {m.steps.map((s, j) => (
+                      <li key={j} className={`step ${s.state}`}>
+                        <span className="step-icon">{s.state === "running" ? <span className="spinner" /> : s.icon}</span>
+                        <span>{s.label}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {(m.text || (busy && i === messages.length - 1)) && (
+                  <div className={`msg ${m.role}`}>
+                    {m.text ? renderText(m.text) : <span className="typing"><i /><i /><i /></span>}
+                  </div>
+                )}
               </div>
-            )}
+            ))}
           </div>
           <div className="prompts">
             {SUGGESTED.map((s) => (
@@ -200,61 +323,94 @@ export default function Home() {
           </div>
           <form className="composer" onSubmit={(e) => { e.preventDefault(); send(input); }}>
             <input value={input} onChange={(e) => setInput(e.target.value)}
-              placeholder="e.g. spicy veg biryani in Bengaluru under 400" aria-label="Message Genie" />
-            <button type="submit" disabled={busy}>{busy ? "Working…" : "Send"}</button>
+              placeholder="Craving? e.g. teekha shakahari khana, 400 ke andar…" aria-label="Message Genie" />
+            <button type="submit" disabled={busy || !input.trim()} aria-label="Send">
+              {busy ? "…" : "Send ➤"}
+            </button>
           </form>
         </section>
 
-        <aside style={{ display: "grid", gap: 16, alignContent: "start" }}>
+        <aside className="side">
           {!token ? (
             <section className="card">
-              <h2>Demo login</h2>
+              <h2>🔐 Demo login</h2>
               <form className="login" onSubmit={login}>
                 <input value={email} onChange={(e) => setEmail(e.target.value)} aria-label="Email" />
                 <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} aria-label="Password" />
-                <button className="primary" type="submit">Log in</button>
+                <button className="primary" type="submit">Log in &amp; start ordering</button>
                 {loginError && <p className="error">{loginError}</p>}
-                <p className="muted">Seeded accounts: demo@twiggy.dev / demo1234 and priya@twiggy.dev / priya1234. The same login token works for the API and MCP server.</p>
+                <p className="muted">Seeded accounts: demo@twiggy.dev / demo1234 and priya@twiggy.dev / priya1234. The same token works for the API and MCP server.</p>
               </form>
             </section>
           ) : (
-            <section className="card">
-              <h2>Your cart {cart?.restaurant ? `· ${cart.restaurant.name}` : ""}</h2>
+            <section className="card cart-card">
+              <div className="card-head">
+                <h2>🧺 Your cart{cart?.restaurant ? <span className="cart-rest"> · {cart.restaurant.name}</span> : ""}</h2>
+                {cart && cart.item_count > 0 && (
+                  <button className="ghost danger" onClick={clearCart} disabled={cartBusy || busy}>Clear all</button>
+                )}
+              </div>
               {!cart || cart.item_count === 0 ? (
-                <p className="muted">Empty. Ask Genie for something tasty.</p>
+                <div className="empty-cart">
+                  <div className="empty-emoji">🍽️</div>
+                  <p><strong>Your cart is empty</strong></p>
+                  <p className="muted">Ask Genie for something tasty — try a suggestion on the left.</p>
+                </div>
               ) : (
                 <>
                   {cart.items.map((i) => (
                     <div className="cartline" key={i.cart_item_id}>
-                      <span>{i.quantity} × {i.name} <span className="muted">({i.veg_type})</span></span>
-                      <span>Rs.{i.line_total}</span>
+                      <span className={`veg-dot ${i.veg_type}`} title={i.veg_type} />
+                      <div className="cartline-main">
+                        <span className="cartline-name">{i.name}</span>
+                        <span className="muted">₹{i.price} each</span>
+                      </div>
+                      <div className="qty">
+                        <button onClick={() => changeQty(i, -1)} disabled={cartBusy || busy} aria-label={`Remove one ${i.name}`}>−</button>
+                        <span>{i.quantity}</span>
+                        <button onClick={() => changeQty(i, 1)} disabled={cartBusy || busy} aria-label={`Add one ${i.name}`}>+</button>
+                      </div>
+                      <span className="cartline-total">₹{i.line_total}</span>
+                      <button className="remove" onClick={() => removeItem(i)} disabled={cartBusy || busy}
+                        aria-label={`Remove ${i.name} from cart`} title="Remove">×</button>
                     </div>
                   ))}
-                  <div className="totals">
-                    <div className="row"><span>Subtotal</span><span>Rs.{cart.subtotal}</span></div>
-                    <div className="row"><span>GST (5%)</span><span>Rs.{cart.tax}</span></div>
-                    <div className="row"><span>Delivery</span><span>{cart.delivery_fee === 0 ? "Free" : `Rs.${cart.delivery_fee}`}</span></div>
-                    <div className="row grand"><span>Total</span><span>Rs.{cart.total}</span></div>
+                  <div className="free-del">
+                    {toFreeDelivery > 0
+                      ? <>Add <strong>₹{toFreeDelivery.toFixed(0)}</strong> more for free delivery 🚚</>
+                      : <>🎉 You unlocked <strong>free delivery</strong></>}
+                    <div className="free-bar"><span style={{ width: `${Math.min(100, (cart.subtotal / FREE_DELIVERY_AT) * 100)}%` }} /></div>
                   </div>
-                  <button className="primary" style={{ marginTop: 12, width: "100%" }}
-                    onClick={() => send("confirm")} disabled={busy}>
-                    Confirm &amp; place order
+                  <div className="totals">
+                    <div className="row"><span>Subtotal</span><span>₹{cart.subtotal}</span></div>
+                    <div className="row"><span>GST (5%)</span><span>₹{cart.tax}</span></div>
+                    <div className="row"><span>Delivery</span><span>{cart.delivery_fee === 0 ? "Free 🎉" : `₹${cart.delivery_fee}`}</span></div>
+                    <div className="row grand"><span>Total</span><span>₹{cart.total}</span></div>
+                  </div>
+                  <button className="primary big" onClick={() => send("confirm")} disabled={busy || cartBusy}>
+                    ✅ Confirm &amp; place order · ₹{cart.total}
                   </button>
+                  <p className="muted center">Genie never orders without your confirmation.</p>
                 </>
               )}
             </section>
           )}
 
           {order && (
-            <section className="card">
-              <h2>Order #{order.order_id} · {order.restaurant.name}</h2>
-              <div className="steps">
-                {[1, 2, 3, 4, 5].map((s) => <span key={s} className={s <= order.status_step ? "on" : ""} />)}
+            <section className="card order-card">
+              <h2>🛵 Order #{order.order_id} · {order.restaurant.name}</h2>
+              <div className="tracker">
+                {ORDER_STEPS.map((label, idx) => (
+                  <div key={label} className={`track ${idx + 1 <= order.status_step ? "on" : ""}`}>
+                    <span className="track-dot">{idx + 1 <= order.status_step ? "✓" : idx + 1}</span>
+                    <span className="track-label">{label}</span>
+                  </div>
+                ))}
               </div>
-              <p style={{ margin: 0 }}>
+              <p className="order-meta">
                 <strong>{order.status.replaceAll("_", " ")}</strong>
                 {order.status !== "delivered" && <> · ETA ~{order.eta_remaining_minutes} min</>}
-                {" "}· Rs.{order.total}
+                {" "}· ₹{order.total}
               </p>
             </section>
           )}
@@ -263,8 +419,9 @@ export default function Home() {
 
       <footer>
         Commerce API: <code>GET /restaurants</code> · <code>GET /restaurants/:id/menu</code> ·{" "}
-        <code>POST /cart/items</code> · <code>GET /cart</code> · <code>POST /orders</code> ·{" "}
-        <code>GET /orders/:id</code> — MCP endpoint: <code>POST /mcp</code> (bearer auth). See README to connect Claude/ChatGPT.
+        <code>POST /cart/items</code> · <code>GET /cart</code> · <code>DELETE /cart/items/:id</code> ·{" "}
+        <code>POST /orders</code> · <code>GET /orders/:id</code> — MCP: <code>POST /mcp</code> (bearer auth).
+        See README to connect Claude/ChatGPT.
       </footer>
     </main>
   );

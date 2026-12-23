@@ -9,7 +9,7 @@ See [BUILD_PLAN.md](./BUILD_PLAN.md) for the day-by-day build (21–25 Dec).
 
 - ✅ Day 1 (21 Dec): scaffold, Postgres schema + dataset seed, auth, Commerce API
 - ✅ Day 2 (22 Dec): MCP server (`POST /mcp`) + Genie chat (streaming, tool calls, live cart)
-- ✅ Day 3 (23 Dec): hardening, 52 automated tests, eval (40/40 intents), injection defence, Hinglish + reorder stretch
+- ✅ Day 3 (23 Dec): hardening, 52 automated tests, eval (40/40 intents), injection defence, Hinglish + reorder stretch, Genie UI polish (friendly tool-activity steps, cart remove/clear/quantity controls)
 - 🔜 Day 4 (24 Dec): deploy + final docs, submit-ready
 - 🔜 Day 5 (25 Dec): submit + walkthrough rehearsal
 
@@ -101,8 +101,10 @@ curl -X POST https://twiggy-genie-omega.vercel.app/mcp \
 ## Genie chat
 
 The homepage is the Genie web app: streaming replies (NDJSON events from
-`POST /api/chat`), visible tool-call activity, a live cart panel, suggested
-prompts, and an order-status tracker. With `LLM_API_KEY` set it uses Gemini
+`POST /api/chat`), visible tool-call activity shown as friendly status steps
+("Searching restaurants in Delhi…", "Added to cart" — no raw JSON), a live
+cart panel with remove/clear/quantity controls, suggested prompts, and an
+order-status tracker. With `LLM_API_KEY` set it uses Gemini
 function calling over the same six tools; without a key, a deterministic
 intent parser calls the same tools. Safety is enforced in code, not just in
 the prompt: `place_order` is blocked unless the user's own message explicitly
