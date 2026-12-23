@@ -749,7 +749,7 @@ async function runFallback(
   const closestQueries = dishQuery
     ? [
         ...dishQuery.split(" ").flatMap((w) => SYNONYMS[w] ?? [])
-          .map((q) => ({ q, score: 2 })),
+          .map(([q, score]) => ({ q, score })),
         ...dishQuery.split(" ").map((q) => ({ q, score: 1 })),
       ]
     : [];
@@ -768,6 +768,16 @@ async function runFallback(
         if (pool.inCity && closestQueries.length) {
           const closest = await gather(pool.list, closestQueries, relaxSpice);
           if (closest.length) {
+            const distinct = new Set(closest.map((c) =>
+              c.dish.name.toLowerCase().replace(/\(.*\)/, "").trim()));
+            if (distinct.size < 5) {
+              const generic = await gather(pool.list, [{ score: 1 }], relaxSpice);
+              for (const g of generic) {
+                if (!closest.some((c) => c.dish.id === g.dish.id)) {
+                  closest.push({ ...g, score: -1 });
+                }
+              }
+            }
             return present(closest,
               `${conflictPrefix}${city} me **${dishQuery}** exact nahi mila — closest options ye hain${nearNote}:`);
           }
@@ -812,11 +822,11 @@ const AREA_TO_CITY: Record<string, string> = {
   koregaon: "Pune", hinjewadi: "Pune", baner: "Pune",
 };
 // Dish synonyms for honest closest-match lists when the exact dish is absent.
-const SYNONYMS: Record<string, string[]> = {
-  chaap: ["paneer tikka", "tikka", "kebab"],
-  momos: ["dumpling", "dim sum"],
-  pasta: ["noodles"],
-  burger: ["sandwich"],
+const SYNONYMS: Record<string, [string, number][]> = {
+  chaap: [["paneer tikka", 2], ["tikka", 2], ["kebab", 2], ["paneer", 1]],
+  momos: [["dumpling", 2], ["dim sum", 2]],
+  pasta: [["noodles", 2]],
+  burger: [["sandwich", 2]],
 };
 
 const STOPWORDS = new Set([
