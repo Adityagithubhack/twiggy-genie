@@ -38,6 +38,7 @@ const SUGGESTED = [
   "🧺 Show my cart",
   "🛵 Track my order",
 ];
+const CITY_CHIPS = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"];
 const ORDER_STEPS = ["Placed", "Confirmed", "Preparing", "On the way", "Delivered"];
 const FREE_DELIVERY_AT = 499;
 
@@ -78,6 +79,12 @@ function stepDone(name: string, ok: boolean, summary: string): { icon: string; l
     case "track_order": return { icon: "✅", label: `Order is ${num(/: ([a-z_]+),/)?.replaceAll("_", " ") ?? "on its way"}` };
     default: return { icon: "✅", label: "Done" };
   }
+}
+
+/** Collapse consecutive identical status steps ("Menu ready · 25 dishes"
+ *  twice) into one — the agent may check several menus in a row. */
+function dedupeSteps(steps: Step[]): Step[] {
+  return steps.filter((s, i) => i === 0 || s.label !== steps[i - 1].label);
 }
 
 /** Minimal safe markdown: **bold** only, everything else is plain React text. */
@@ -270,6 +277,13 @@ export default function Home() {
     }
   }
 
+  // Starter suggestions only before the first user message; once Acha has
+  // typed his own dish they just clutter the chat. When Genie asks for the
+  // city (near-me), show city chips instead so answering is one tap.
+  const started = messages.some((m) => m.role === "user");
+  const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
+  const awaitingCity = started && !busy &&
+    !!lastAssistant?.text.includes("kis city/area me ho");
   const toFreeDelivery = cart ? Math.max(0, FREE_DELIVERY_AT - cart.subtotal) : FREE_DELIVERY_AT;
 
   return (
@@ -308,11 +322,11 @@ export default function Home() {
               <div key={i} className={`turn ${m.role}`}>
                 {m.steps && m.steps.length > 0 && (
                   <ul className="steps-list" aria-label="What Genie is doing">
-                    {(m.steps.length > 7
-                      ? [...m.steps.slice(0, 3),
-                         { icon: "…", label: `${m.steps.length - 6} more steps`, state: "done" as const, tool: "more" },
-                         ...m.steps.slice(-3)]
-                      : m.steps).map((s, j) => (
+                    {(() => { const steps = dedupeSteps(m.steps); return (steps.length > 7
+                      ? [...steps.slice(0, 3),
+                         { icon: "…", label: `${steps.length - 6} more steps`, state: "done" as const, tool: "more" },
+                         ...steps.slice(-3)]
+                      : steps); })().map((s, j) => (
                       <li key={j} className={`step ${s.state}`}>
                         <span className="step-icon">{s.state === "running" ? <span className="spinner" /> : s.icon}</span>
                         <span>{s.label}</span>
@@ -328,11 +342,20 @@ export default function Home() {
               </div>
             ))}
           </div>
-          <div className="prompts">
-            {SUGGESTED.map((s) => (
-              <button key={s} onClick={() => send(s)} disabled={busy}>{s}</button>
-            ))}
-          </div>
+          {!started && (
+            <div className="prompts">
+              {SUGGESTED.map((s) => (
+                <button key={s} onClick={() => send(s)} disabled={busy}>{s}</button>
+              ))}
+            </div>
+          )}
+          {awaitingCity && (
+            <div className="prompts" aria-label="Pick your city">
+              {CITY_CHIPS.map((c) => (
+                <button key={c} onClick={() => send(c)} disabled={busy}>📍 {c}</button>
+              ))}
+            </div>
+          )}
           <form className="composer" onSubmit={(e) => { e.preventDefault(); send(input); }}>
             <input value={input} onChange={(e) => setInput(e.target.value)}
               placeholder="Craving? e.g. teekha shakahari khana, 400 ke andar…" aria-label="Message Genie" />
@@ -366,7 +389,7 @@ export default function Home() {
                 <div className="empty-cart">
                   <div className="empty-emoji">🍽️</div>
                   <p><strong>Your cart is empty</strong></p>
-                  <p className="muted">Ask Genie for something tasty — try a suggestion on the left.</p>
+                  <p className="muted">Ask Genie for something tasty — dish + city bolo, list se number pick karo.</p>
                 </div>
               ) : (
                 <>

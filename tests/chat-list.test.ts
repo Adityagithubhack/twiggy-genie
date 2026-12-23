@@ -11,7 +11,8 @@ after(async () => { await teardownDb(pool); });
 
 // Acha's 23 Dec feedback: search must show a proper numbered list of
 // matching dishes in that city, never auto-add, and "ye number wala add
-// kardo" is what adds. "Near me" uses the profile city/area.
+// kardo" is what adds. "Near me" asks the location instead of silently
+// using the profile city (Acha: "location bola tha puchne ko").
 
 test("add intent: only explicit add / number pick counts", () => {
   for (const yes of ["add in cart", "2 wala add kardo", "add number 2",
@@ -65,15 +66,45 @@ test("chat: number pick with no list asks to search first", async () => {
   assert.equal((await viewCart(user)).item_count, 0);
 });
 
-test("chat: 'near me' lists dishes from the profile city", async () => {
-  const user = await makeUser(pool, {
-    diet: "nonveg", city: "Delhi", lat: 28.6139, lng: 77.209,
-  });
-  // Dataset has no biryani dishes in Delhi at all, so the honest answer is
-  // a labelled closest list in Delhi — not a silent other-city substitute.
-  const { reply, options } = await chat(user, "chicken biryani near me");
-  assert.match(reply, /near you — Delhi/);
-  assert.match(reply, /exact nahi mila/i);
+test("chat: 'near me' asks location, never silently uses profile city", async () => {
+  // Profile city is Bengaluru (makeUser default) — Acha's screenshot bug:
+  // "malai chap near me" silently listed Bengaluru dishes.
+  const user = await makeUser(pool, { diet: "veg", allergens: ["peanut"] });
+  const asked = await chat(user, "malai chap near me");
+  assert.match(asked.reply, /kis city\/area me ho/i, "asks the location");
+  for (const city of ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"]) {
+    assert.ok(asked.reply.includes(city), `offers ${city} as a choice`);
+  }
+  assert.equal(asked.options.length, 0, "no list before location is known");
+  assert.doesNotMatch(asked.reply, /options:|exact nahi mila/i);
+  assert.equal((await viewCart(user)).item_count, 0, "nothing added");
+
+  // Answering the city searches the pending craving there.
+  const answered = await chat(user, "Delhi");
+  assert.match(answered.reply, /exact nahi mila/i, "chaap absent, honest closest");
+  assert.ok(answered.options.length >= 1);
+  assert.ok(answered.options.every((o) => o.city === "Delhi"),
+    "list is Delhi, not profile-city Bengaluru");
+  assert.equal((await viewCart(user)).item_count, 0, "still no auto-add");
+});
+
+test("chat: 'near me' after answering once reuses the conversation city", async () => {
+  const user = await makeUser(pool, { diet: "veg", allergens: [] });
+  await chat(user, "paneer tikka near me");
+  const answered = await chat(user, "Saket me hu bro");
+  assert.ok(answered.options.length >= 1);
+  assert.ok(answered.options.every((o) => o.city === "Delhi"), "area maps to Delhi");
+  const again = await chat(user, "dal makhani near me");
+  assert.doesNotMatch(again.reply, /kis city\/area me ho/i, "does not re-ask");
+  assert.ok(again.options.length >= 1);
+  assert.ok(again.options.every((o) => o.city === "Delhi"));
+});
+
+test("chat: 'near me' uses a city named earlier in the conversation", async () => {
+  const user = await makeUser(pool, { diet: "veg", allergens: ["peanut"] });
+  await chat(user, "malai chaap in Delhi");
+  const { reply, options } = await chat(user, "paneer tikka near me");
+  assert.doesNotMatch(reply, /kis city\/area me ho/i, "city already established");
   assert.ok(options.length >= 1);
   assert.ok(options.every((o) => o.city === "Delhi"));
   assert.equal((await viewCart(user)).item_count, 0, "no auto-add");

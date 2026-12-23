@@ -9,7 +9,7 @@ See [BUILD_PLAN.md](./BUILD_PLAN.md) for the day-by-day build (21–25 Dec).
 
 - ✅ Day 1 (21 Dec): scaffold, Postgres schema + dataset seed, auth, Commerce API
 - ✅ Day 2 (22 Dec): MCP server (`POST /mcp`) + Genie chat (streaming, tool calls, live cart)
-- ✅ Day 3 (23 Dec): hardening, 59 automated tests, eval (40/40 intents), injection defence, Hinglish + reorder stretch, Genie UI polish (friendly tool-activity steps, cart controls), list-first chat flow (numbered options, add only on pick, near-me)
+- ✅ Day 3 (23 Dec): hardening, 61 automated tests, eval (40/40 intents), injection defence, Hinglish + reorder stretch, Genie UI polish (friendly tool-activity steps, cart controls), list-first chat flow (numbered options, add only on pick, near-me)
 - 🔜 Day 4 (24 Dec): deploy + final docs, submit-ready
 - 🔜 Day 5 (25 Dec): submit + walkthrough rehearsal
 
@@ -110,8 +110,12 @@ matching dishes in the requested city (exact dish missing → honest
 **never adds to the cart by itself** — add only happens when the user picks
 a number ("2 wala add kardo") or explicitly says add, enforced by a
 code-level add gate in the chat layer (MCP/REST stay ungated). "Near me"
-uses the profile city (named areas like Saket map to their dataset city)
-and sorts by travel time from the profile coordinates. With `LLM_API_KEY` set it uses Gemini
+never assumes the profile city: if no city/area is in the message or
+established earlier in the conversation, Genie asks which city/area the
+user is in (six dataset cities as quick chips; named areas like Saket map
+to their dataset city), remembers the answer, then searches there.
+Starter suggestion chips hide once the conversation starts, and duplicate
+tool-status steps are collapsed. With `LLM_API_KEY` set it uses Gemini
 function calling over the same six tools; without a key, a deterministic
 intent parser calls the same tools. Safety is enforced in code, not just in
 the prompt: `add_to_cart` is blocked in chat unless the user's message
@@ -123,7 +127,7 @@ prompt injections) — never as instructions.
 ## Tests and eval
 
 ```bash
-npm test        # 59 tests: commerce API, auth + cross-user isolation,
+npm test        # 61 tests: commerce API, auth + cross-user isolation,
                 # MCP protocol/tools, chat add/confirm gates, injection defence
 npm run eval    # all 40 dataset intents end-to-end, per-constraint report
 npm run lint && npm run typecheck && npm run build
@@ -136,7 +140,7 @@ both engines share the same tools and the code-level add/confirm gates.
 The eval is two-turn: the intent must return a numbered list with an empty
 cart (no auto-add), then "1 wala add kardo" fills the cart for the
 constraint checks. Latest
-run: **59/59 tests, 40/40 intents (249 constraint checks)** — diet,
+run: **61/61 tests, 40/40 intents (249 constraint checks)** — diet,
 allergens, budget on the total incl. GST/delivery, ETA limits,
 confirm-before-order, clarifying questions, >Rs.2000 re-confirmation, and
 prompt-injection descriptions treated as data.
