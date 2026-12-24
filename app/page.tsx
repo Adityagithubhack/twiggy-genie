@@ -304,6 +304,13 @@ export default function Home() {
         )}
       </header>
 
+      <section className="how" aria-label="How Twiggy Genie works">
+        <div><strong>1 · Craving bolo</strong><span>Dish + city, ya “near me” — Genie numbered list dikhayega, khud kuch add nahi karega.</span></div>
+        <div><strong>2 · Number pick karo</strong><span>“2 wala add kardo” — cart panel me quantity, remove aur clear-all controls hain.</span></div>
+        <div><strong>3 · Confirm, phir track</strong><span>Order sirf tumhare confirm par; status placed → delivered live tracker me.</span></div>
+        <div><strong>🔌 MCP endpoint</strong><span><code>POST /mcp</code> — same tools, kisi bhi AI assistant se (README me setup).</span></div>
+      </section>
+
       {dbDown && (
         <div className="card warn">
           <strong>Database not configured yet.</strong>
@@ -317,7 +324,7 @@ export default function Home() {
             <h2>🧞 Genie chat</h2>
             <span className="live-dot" aria-label="live" />
           </div>
-          <div className="chatlog" ref={logRef}>
+          <div className="chatlog" ref={logRef} aria-live="polite">
             {messages.map((m, i) => (
               <div key={i} className={`turn ${m.role}`}>
                 {m.steps && m.steps.length > 0 && (
@@ -374,6 +381,16 @@ export default function Home() {
                 <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} aria-label="Password" />
                 <button className="primary" type="submit">Log in &amp; start ordering</button>
                 {loginError && <p className="error">{loginError}</p>}
+                <div className="demo-switch" aria-label="Seeded demo accounts">
+                  <button type="button" className={email === "demo@twiggy.dev" ? "on" : ""}
+                    onClick={() => { setEmail("demo@twiggy.dev"); setPassword("demo1234"); }}>
+                    demo@twiggy.dev · veg, Bengaluru
+                  </button>
+                  <button type="button" className={email === "priya@twiggy.dev" ? "on" : ""}
+                    onClick={() => { setEmail("priya@twiggy.dev"); setPassword("priya1234"); }}>
+                    priya@twiggy.dev · non-veg, Delhi
+                  </button>
+                </div>
                 <p className="muted">Seeded accounts: demo@twiggy.dev / demo1234 and priya@twiggy.dev / priya1234. The same token works for the API and MCP server.</p>
               </form>
             </section>
@@ -455,8 +472,10 @@ export default function Home() {
       <footer>
         Commerce API: <code>GET /restaurants</code> · <code>GET /restaurants/:id/menu</code> ·{" "}
         <code>POST /cart/items</code> · <code>GET /cart</code> · <code>DELETE /cart/items/:id</code> ·{" "}
-        <code>POST /orders</code> · <code>GET /orders/:id</code> — MCP: <code>POST /mcp</code> (bearer auth).
-        See README to connect Claude/ChatGPT.
+        <code>POST /orders</code> · <code>GET /orders/:id</code> — MCP: <code>POST /mcp</code> (bearer auth).{" "}
+        <a href="https://github.com/Adityagithubhack/twiggy-genie#readme">README</a> ·{" "}
+        <a href="https://github.com/Adityagithubhack/twiggy-genie/blob/main/ARCHITECTURE.md">ARCHITECTURE</a>{" "}
+        — MCP setup for Claude/ChatGPT/Cursor is in the README.
       </footer>
     </main>
   );

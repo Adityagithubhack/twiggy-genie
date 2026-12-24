@@ -172,5 +172,28 @@ input { font: inherit; }
 .track.on .track-label { color: var(--ok); }
 .order-meta { margin: 0; text-transform: capitalize; }
 
+/* ---------- judge strip / demo switch (Day 4 polish) ---------- */
+.how {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 18px;
+}
+@media (max-width: 860px) { .how { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 520px) { .how { grid-template-columns: 1fr; } }
+.how div {
+  background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+  padding: 13px 15px; box-shadow: var(--shadow); display: grid; gap: 4px; align-content: start;
+}
+.how strong { font-size: 14px; color: var(--brand-dark); }
+.how span { font-size: 13px; color: var(--muted); line-height: 1.45; }
+.demo-switch { display: grid; gap: 7px; }
+.demo-switch button {
+  border: 1.5px solid var(--line); background: #fffdfb; border-radius: 12px;
+  padding: 9px 12px; font-size: 13px; font-weight: 600; text-align: left; color: var(--muted);
+}
+.demo-switch button.on { border-color: var(--brand); color: var(--brand-dark); background: #fff7ed; }
+button:focus-visible, input:focus-visible, a:focus-visible {
+  outline: 3px solid var(--brand-soft); outline-offset: 2px;
+}
+footer a { color: var(--brand-dark); font-weight: 700; }
+
 footer { margin-top: 22px; color: var(--muted); font-size: 12.5px; line-height: 1.7; text-align: center; }
 code { background: #fff; border: 1px solid var(--line); padding: 1px 6px; border-radius: 6px; font-size: 11.5px; }
