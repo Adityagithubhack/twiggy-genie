@@ -456,19 +456,28 @@ async function runGemini(
     name: t.name, description: t.description, parameters: geminiSchema(t.inputSchema),
   }));
 
+  // Overall LLM budget for the turn: the chat route allows 60s, and the
+  // deterministic fallback needs a few seconds of that. If Gemini is still
+  // browsing near the budget, throw so runAgent falls back (read-only) or
+  // reports the mutation — never let the stream be cut with an empty reply
+  // (live Day 4 find: a slow turn returned steps but no text).
+  const LLM_BUDGET_MS = 35_000;
+  const llmStarted = Date.now();
   const callGemini = async () => {
     let lastError: Error | null = null;
     for (const model of modelChain) {
+      const remaining = LLM_BUDGET_MS - (Date.now() - llmStarted);
+      if (remaining < 3_000) throw new Error("Gemini time budget exhausted");
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
         {
           method: "POST",
           // Key in a header, never in the URL (URLs end up in logs).
           headers: { "content-type": "application/json", "x-goog-api-key": process.env.LLM_API_KEY! },
-          // Bound each attempt: a hung/slow model must fall back to the
-          // deterministic engine, not eat the serverless time budget and
-          // leave the chat bubble empty.
-          signal: AbortSignal.timeout(20_000),
+          // Bound each attempt by the turn budget: a hung/slow model must
+          // fall back to the deterministic engine, not eat the serverless
+          // time budget and leave the chat bubble empty.
+          signal: AbortSignal.timeout(Math.min(20_000, remaining)),
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: system }] },
             contents,

@@ -237,6 +237,7 @@ export default function Home() {
       const reader = res.body!.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
+      let gotText = false;
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -247,6 +248,7 @@ export default function Home() {
           if (!line.trim()) continue;
           const event = JSON.parse(line);
           if (event.type === "text") {
+            gotText = true;
             patchLast((m) => ({ ...m, text: m.text + event.delta }));
           } else if (event.type === "tool_call") {
             const s = stepStart(event.name, event.args ?? {});
@@ -265,9 +267,15 @@ export default function Home() {
           } else if (event.type === "order") {
             refreshOrder(token, event.order_id);
           } else if (event.type === "error") {
+            gotText = true;
             patchLast((m) => ({ ...m, text: event.message }));
           }
         }
+      }
+      // Stream ended with steps but no reply (slow turn cut off): never
+      // leave an empty bubble — say so and invite a retry.
+      if (!gotText) {
+        patchLast((m) => ({ ...m, text: m.text || "That took too long — please try again, jaise 'biryani in Delhi'." }));
       }
     } catch {
       patchLast((m) => ({ ...m, text: m.text || "Network hiccup — please try again." }));
