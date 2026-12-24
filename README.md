@@ -3,15 +3,56 @@
 **Order food from any AI assistant, over MCP.** India AI Open Round 2
 (AI Engineer, Build level). Twiggy is a fictional food platform:
 Commerce API + MCP server + Genie chat app in one Next.js app.
-See [BUILD_PLAN.md](./BUILD_PLAN.md) for the day-by-day build (21–25 Dec).
+See [ARCHITECTURE.md](./ARCHITECTURE.md) for the system design and
+[BUILD_PLAN.md](./BUILD_PLAN.md) for the day-by-day build (21–25 Dec).
+
+**Live demo:** https://twiggy-genie-omega.vercel.app (incognito-friendly,
+demo logins below) · **MCP endpoint:** `POST https://twiggy-genie-omega.vercel.app/mcp`
 
 ## Status
 
 - ✅ Day 1 (21 Dec): scaffold, Postgres schema + dataset seed, auth, Commerce API
 - ✅ Day 2 (22 Dec): MCP server (`POST /mcp`) + Genie chat (streaming, tool calls, live cart)
 - ✅ Day 3 (23 Dec): hardening, 61 automated tests, eval (40/40 intents), injection defence, Hinglish + reorder stretch, Genie UI polish (friendly tool-activity steps, cart controls), list-first chat flow (numbered options, add only on pick, near-me)
-- 🔜 Day 4 (24 Dec): deploy + final docs, submit-ready
+- ✅ Day 4 (24 Dec): final README + ARCHITECTURE, judge polish (how-it-works strip, demo-account switch), full verification (tests/eval/typecheck/lint/build + live API/MCP/chat journey), submit-ready
 - 🔜 Day 5 (25 Dec): submit + walkthrough rehearsal
+
+## Feature-status checklist (honest)
+
+Mandatory (brief):
+
+- [x] Commerce API at the exact brief paths, seeded from the provided
+  dataset into Postgres (120 restaurants, 3,000 dishes, ids kept exactly)
+- [x] Remote MCP server, Streamable HTTP, per-user bearer auth, exact six
+  tools with typed JSON-Schema inputs
+- [x] Genie web app: streaming chat, visible tool activity (friendly status
+  steps), live cart panel with quantity/remove/clear-all
+- [x] Email+password login with seeded test users; a token only ever
+  accesses its own cart/orders
+- [x] Order simulator `placed → confirmed → preparing → out_for_delivery →
+  delivered`, ~25s per step, ETA = prep + travel
+- [x] Server-side money from DB prices (integer paise); single-restaurant
+  carts; closed restaurants refuse orders
+- [x] Chat confirms before ordering, never auto-adds (numbered list first,
+  add only on pick), never invents restaurants/items/prices; "near me" asks
+  the city instead of assuming the profile city
+- [x] Public MCP endpoint + connection instructions (below); README +
+  ARCHITECTURE
+- [x] Prompt-injection defence: dataset descriptions treated as untrusted
+  data, verified by tests
+
+Stretch (shipped after mandatory went green):
+
+- [x] Dietary/budget-aware ordering (budget checked on the total incl.
+  GST/delivery and items already in the cart)
+- [x] Hinglish chat ("teekha shakahari khana chahiye, bina peanut, 400 ke
+  andar", "2 wala add kardo", "haan, order kar do")
+- [x] Reorder ("reorder" / "wahi order phir se"), still confirm-first
+- [x] Deterministic fallback engine so the demo works with no LLM key;
+  40-intent eval with per-constraint checks
+
+Not built (intentionally): real Swiggy/Zomato APIs or scraping (fictional
+dataset only), payments, multi-restaurant carts, user registration, admin UI.
 
 ## Run locally
 
@@ -26,8 +67,10 @@ On a fresh empty database the first API call auto-migrates and auto-seeds
 (`lib/bootstrap.ts`, idempotent), so production needs no manual seed step;
 `npm run seed` remains for local resets (it truncates and reloads).
 
-Demo logins: `demo@twiggy.dev` / `demo1234` (veg, peanut allergy, Bengaluru),
-`priya@twiggy.dev` / `priya1234` (non-veg, Delhi).
+Demo logins (seeded): `demo@twiggy.dev` / `demo1234` (veg, peanut allergy,
+Bengaluru profile) and `priya@twiggy.dev` / `priya1234` (non-veg, Delhi
+profile). The login card on the homepage is prefilled with the demo account
+and can switch between the two seeded accounts in one tap.
 Live demo: https://twiggy-genie-omega.vercel.app
 
 Environment variables (see `.env.example`): `DATABASE_URL`, `AUTH_SECRET`,
@@ -159,5 +202,24 @@ confirm-first).
 
 ## AI-usage log
 
-AI tools assist with scaffolding and iteration; all code is understood and
-explainable by the author. No secrets are committed — keys live in env vars.
+AI coding tools were used across the build window (21–24 Dec), as the brief
+allows ("any stack/AI tools, but understand every line"):
+
+- **Day 1 (21 Dec):** AI-assisted scaffold, schema/seed and Commerce API
+  implementation against the provided dataset; reviewed and verified with
+  tests against in-memory Postgres before committing.
+- **Day 2 (22 Dec):** AI-assisted MCP server and Genie chat implementation
+  (Gemini function calling + deterministic fallback); verified end to end
+  (MCP initialize/tools/list/tools/call, full chat journey, 40/40 intents).
+- **Day 3 (23 Dec):** AI-assisted test suite, 40-intent eval, hardening and
+  injection-defence checks; the list-first chat flow, near-me location
+  asking, friendly status steps and cart controls came from the author's
+  own live testing and feedback, then were implemented and regression-tested.
+- **Day 4 (24 Dec):** AI-assisted final documentation (this README,
+  ARCHITECTURE.md) and UI polish; full verification re-run before
+  submit-ready.
+
+The author can explain and defend the architecture, money maths, auth
+isolation, chat add/confirm gates and injection defence in the walkthrough.
+No secrets are committed — `DATABASE_URL`, `AUTH_SECRET` and `LLM_API_KEY`
+live only in environment variables (see `.env.example`).
