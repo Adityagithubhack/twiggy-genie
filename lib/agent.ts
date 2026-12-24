@@ -229,9 +229,11 @@ export async function runAgent(
   // Only MUTATING tools block the fallback re-run after an LLM failure:
   // search/menu/cart-view are read-only, so falling back after them is safe
   // and turns a slow Gemini turn into a completed deterministic one.
+  // Only SUCCESSFUL mutations count: a blocked add/place attempt (gate
+  // above) changed nothing, so falling back after it is still safe.
   let mutationsRan = 0;
+  let placedOrderId: number | null = null;
   const runTool = async (name: string, args: Record<string, unknown> = {}) => {
-    if (name === "add_to_cart" || name === "place_order") mutationsRan++;
     emit({ type: "tool_call", name, args });
     try {
       if (name === "add_to_cart" && !mayAdd) {
@@ -251,12 +253,14 @@ export async function runAgent(
         return blocked;
       }
       const result = (await callTool(user, name, args)) as Record<string, unknown>;
+      if (name === "add_to_cart" || name === "place_order") mutationsRan++;
       emit({ type: "tool_result", name, ok: true, summary: summarize(name, result) });
       if (name === "get_menu" && Array.isArray(result.items)) {
         const rest = result.restaurant as Rest;
         for (const dish of result.items as Dish[]) menuDishes.push({ dish, restaurant: rest });
       }
       if (name === "place_order" && typeof result.order_id === "number") {
+        placedOrderId = result.order_id;
         emit({ type: "order", order_id: result.order_id });
       }
       return result;
@@ -358,8 +362,10 @@ export async function runAgent(
       if (mutationsRan > 0) {
         // A mutating tool already ran (cart/order) before the LLM failed.
         // Re-running the fallback could double-add or double-order, so stop
-        // and point at the live cart panel instead.
-        say("I hit a hiccup mid-way, but the steps above already ran — check your cart panel, and say 'show my cart' or 'track my order' to continue.");
+        // and report exactly what already happened instead.
+        say(placedOrderId != null
+          ? `Order placed successfully (order #${placedOrderId}) — the tracker on the right shows live status, or say 'track my order'.`
+          : "Added to your cart — check the cart panel for the total, and say 'confirm' when you're ready to order.");
         emit({ type: "engine", engine: "gemini" });
         emit({ type: "done" });
         return;
@@ -518,7 +524,12 @@ async function runGemini(
     }
     contents.push({ role: "user", parts: responses });
   }
-  say("That took a few steps — check your cart panel, and tell me if you'd like to confirm the order.");
+  // Step budget exhausted without a reply (e.g. the model kept browsing
+  // menus for a dish that is not in that city). Throw so runAgent can fall
+  // back to the deterministic engine when only read-only tools ran — the
+  // user gets a real numbered/closest list, not a generic dead end. If a
+  // mutation already succeeded, runAgent reports that instead.
+  throw new Error("Gemini step budget exhausted without a reply");
 }
 
 /**
@@ -898,7 +909,7 @@ async function runFallback(
           const generic = await gather(pool.list, [{ score: 1 }], relaxSpice);
           if (generic.length) {
             return present(generic,
-              `${conflictPrefix}${city} me **${dishQuery}** exact nahi mila — safe options ye hain${nearNote}:`);
+              `${conflictPrefix}${city} me **${dishQuery}** exact nahi mila — closest safe options ye hain${nearNote}:`);
           }
         }
       } else {

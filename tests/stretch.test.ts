@@ -109,6 +109,72 @@ test("llm failure after read-only tools falls back instead of empty reply", asyn
   }
 });
 
+test("llm step-budget exhaustion falls back to a closest list, no auto-add", async () => {
+  const { runAgent } = await import("../lib/agent");
+  const user = await makeUser(pool);
+  const realFetch = globalThis.fetch;
+  process.env.LLM_API_KEY = "test-key";
+  // Model keeps browsing and never replies (live Day 4 find: exact dish
+  // absent in the city). After the step budget, the deterministic engine
+  // must answer with an honest closest list instead of a generic dead end.
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    candidates: [{ content: { parts: [{ functionCall: {
+      name: "search_restaurants", args: { city: "Chennai", query: "chole bhature" },
+    } }] } }],
+  }), { status: 200, headers: { "content-type": "application/json" } });
+  try {
+    const events: { type: string; delta?: string; options?: { city?: string }[] }[] = [];
+    await runAgent(user, "chole bhature in Chennai", [], null,
+      (e) => events.push(e as { type: string }));
+    const reply = events.filter((e) => e.type === "text").map((e) => e.delta).join("");
+    assert.match(reply, /closest/i, "honest closest label");
+    assert.match(reply, /^1\. \*\*/m, "numbered list");
+    const options = events.filter((e) => e.type === "options").at(-1)?.options ?? [];
+    assert.ok(options.length > 0 && options.every((o) => o.city === "Chennai"));
+    assert.equal((await viewCart(user)).item_count, 0, "no auto-add");
+  } finally {
+    globalThis.fetch = realFetch;
+    delete process.env.LLM_API_KEY;
+  }
+});
+
+test("llm failure after place_order reports the placed order, not a hiccup", async () => {
+  const { runAgent } = await import("../lib/agent");
+  const { addToCart, dishWhere } = await import("../lib/commerce").then(async (c) => ({
+    addToCart: c.addToCart,
+    dishWhere: (await import("./helpers")).dishWhere,
+  }));
+  const user = await makeUser(pool);
+  const dish = await dishWhere(pool, "r.is_open = true AND r.city = 'Delhi'");
+  await addToCart(user, dish.id, 1);
+  const realFetch = globalThis.fetch;
+  process.env.LLM_API_KEY = "test-key";
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    if (calls === 1) {
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ functionCall: {
+          name: "place_order", args: {},
+        } }] } }],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    throw new Error("Gemini 503: unavailable");
+  };
+  try {
+    const events: { type: string; delta?: string; order_id?: number }[] = [];
+    await runAgent(user, "haan, order kar do", [], null,
+      (e) => events.push(e as { type: string }));
+    const reply = events.filter((e) => e.type === "text").map((e) => e.delta).join("");
+    assert.ok(events.some((e) => e.type === "order"), "order event emitted");
+    assert.match(reply, /order placed successfully/i);
+    assert.doesNotMatch(reply, /hiccup/i);
+  } finally {
+    globalThis.fetch = realFetch;
+    delete process.env.LLM_API_KEY;
+  }
+});
+
 test("budget-aware: items already in the cart count towards the budget", async () => {
   const user = await makeUser(pool, { diet: "veg", allergens: ["peanut"] });
   const { addToCart } = await import("../lib/commerce");
