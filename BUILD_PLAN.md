@@ -55,11 +55,18 @@ with real timestamps; each day's work is understood and explainable.
       after first message, duplicate status steps collapsed;
       eval two-turn (list -> pick), 61 tests, 249 eval checks
 
-## Day 4 — Thu 24 Dec: deploy polish + docs, submit-ready
-- [ ] Deploy to Vercel + Neon Postgres, seed production DB, incognito test
-- [ ] README final (setup, demo logins, MCP connection instructions, AI-usage log)
-- [ ] ARCHITECTURE.md final (diagram, data model, trade-offs)
-- [ ] Live link + repo public, no secrets, feature checklist honest
+## Day 4 — Thu 24 Dec: deploy polish + docs, submit-ready ✅
+- [x] Deploy to Vercel + Neon Postgres, seed production DB, incognito test
+- [x] README final (setup, demo logins, MCP connection instructions, AI-usage log)
+- [x] ARCHITECTURE.md final (diagram, data model, trade-offs)
+- [x] Live link + repo public, no secrets, feature checklist honest
+- [x] Judge polish: how-it-works strip, demo-account switch, focus styles
+      (starter chips still hide after first message; cart controls kept)
+- [x] Live full-journey check found Gemini step-budget exhaustion giving a
+      generic reply (exact dish absent) and a "hiccup" message after a
+      placed order — fixed: step exhaustion falls back to the deterministic
+      closest list, placed orders report success; 63 tests, eval 40/40
+- [x] Accio 3-line submission draft prepared (not submitted — Day 5 step)
 
 ## Day 5 — Fri 25 Dec: buffer, submit, walkthrough rehearsal
 - [ ] Final checks, submit repo + live link + 3-line summary

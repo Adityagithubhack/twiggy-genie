@@ -170,7 +170,7 @@ prompt injections) — never as instructions.
 ## Tests and eval
 
 ```bash
-npm test        # 61 tests: commerce API, auth + cross-user isolation,
+npm test        # 63 tests: commerce API, auth + cross-user isolation,
                 # MCP protocol/tools, chat add/confirm gates, injection defence
 npm run eval    # all 40 dataset intents end-to-end, per-constraint report
 npm run lint && npm run typecheck && npm run build
@@ -183,7 +183,7 @@ both engines share the same tools and the code-level add/confirm gates.
 The eval is two-turn: the intent must return a numbered list with an empty
 cart (no auto-add), then "1 wala add kardo" fills the cart for the
 constraint checks. Latest
-run: **61/61 tests, 40/40 intents (249 constraint checks)** — diet,
+run: **63/63 tests, 40/40 intents (249 constraint checks)** — diet,
 allergens, budget on the total incl. GST/delivery, ETA limits,
 confirm-before-order, clarifying questions, >Rs.2000 re-confirmation, and
 prompt-injection descriptions treated as data.

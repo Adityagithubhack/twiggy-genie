@@ -195,7 +195,7 @@ only in environment variables — see `.env.example`.
 
 ## Tests and eval
 
-`npm test` runs 61 tests against pg-mem (in-memory Postgres) seeded with the
+`npm test` runs 63 tests against pg-mem (in-memory Postgres) seeded with the
 real dataset through the same bootstrap production uses: exact API paths,
 filters and pagination, menu veg/search, cart rules, server-side money,
 closed-restaurant refusal, simulator/ETA, auth + cross-user isolation, all
