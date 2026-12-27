@@ -1,15 +1,39 @@
-# Twiggy Genie 🧞
+<div align="center">
 
-**Order food from any AI assistant, over MCP.** India AI Open Round 2
-(AI Engineer, Build level). Twiggy is a fictional food platform:
-Commerce API + MCP server + Genie chat app in one Next.js app.
-See [ARCHITECTURE.md](./ARCHITECTURE.md) for the system design and
-[BUILD_PLAN.md](./BUILD_PLAN.md) for the day-by-day build (21–25 Dec).
+# Twiggy Genie
 
-**Live demo:** https://twiggy-genie-omega.vercel.app (incognito-friendly,
-demo logins below) · **MCP endpoint:** `POST https://twiggy-genie-omega.vercel.app/mcp`
+### Order Food from Any AI Assistant, over MCP
 
-## Status
+A fictional food-delivery platform with a Commerce API, a remote MCP server, and a Genie chat app — built for the India AI Open Round 2 (AI Engineer, Build level).
+
+[![Next.js](https://img.shields.io/badge/Next.js-App%20Router-black?logo=next.js)](https://nextjs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Neon-4169E1?logo=postgresql&logoColor=white)](https://neon.tech/)
+[![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP-purple)](https://modelcontextprotocol.io/)
+[![Vercel](https://img.shields.io/badge/Deployed%20on-Vercel-black?logo=vercel)](https://twiggy-genie-omega.vercel.app)
+[![Live](https://img.shields.io/badge/Live-twiggy--genie--omega.vercel.app-blue)](https://twiggy-genie-omega.vercel.app)
+
+</div>
+
+## Overview
+
+Twiggy Genie lets any AI assistant order food. One Next.js application hosts three surfaces over a single commerce core: a REST **Commerce API** (restaurants, menus, carts, orders, live order tracking), a remote **MCP server** with six tools that external assistants connect to, and the **Genie chat** web app with streaming replies, visible tool activity and a live cart.
+
+The provided dataset (120 restaurants, 3,000 dishes across 6 cities) is seeded into a real Postgres database. Money is computed server-side from database prices, carts are single-restaurant, orders advance through a status simulator, and chat safety gates (never auto-add, confirm before ordering) are enforced in code, not just in prompts.
+
+**Live demo:** https://twiggy-genie-omega.vercel.app (incognito-friendly, demo logins below) · **MCP endpoint:** `POST https://twiggy-genie-omega.vercel.app/mcp`
+
+See [ARCHITECTURE.md](./ARCHITECTURE.md) for the system design and [BUILD_PLAN.md](./BUILD_PLAN.md) for the day-by-day build (21-25 Dec).
+
+## Preview
+
+<p align="center">
+  <img src="assets/twiggy-genie-home.png" alt="Twiggy Genie chat with numbered dish list, friendly tool activity and live cart" width="100%" />
+</p>
+
+<!-- Add screenshots: Genie chat, cart panel, order tracker -->
+
+## Build Status
 
 - ✅ Day 1 (21 Dec): scaffold, Postgres schema + dataset seed, auth, Commerce API
 - ✅ Day 2 (22 Dec): MCP server (`POST /mcp`) + Genie chat (streaming, tool calls, live cart)
@@ -17,7 +41,7 @@ demo logins below) · **MCP endpoint:** `POST https://twiggy-genie-omega.vercel.
 - ✅ Day 4 (24 Dec): final README + ARCHITECTURE, judge polish (how-it-works strip, demo-account switch), full verification (tests/eval/typecheck/lint/build + live API/MCP/chat journey), submit-ready
 - 🔜 Day 5 (25 Dec): submit + walkthrough rehearsal
 
-## Feature-status checklist (honest)
+## Features
 
 Mandatory (brief):
 
@@ -54,7 +78,7 @@ Stretch (shipped after mandatory went green):
 Not built (intentionally): real Swiggy/Zomato APIs or scraping (fictional
 dataset only), payments, multi-restaurant carts, user registration, admin UI.
 
-## Run locally
+## Quick Start
 
 ```bash
 npm install
@@ -78,6 +102,42 @@ and optionally `LLM_API_KEY` + `LLM_MODEL` (default `gemini-3.6-flash`;
 `gemini-2.0-flash` was shut down 1 June 2026). Without an LLM key the Genie
 chat uses a deterministic tool-calling fallback, so the demo still works
 end to end.
+
+
+## System Architecture
+
+```mermaid
+flowchart LR
+    Chat[Genie Chat UI] --> Agent[Chat Agent: Gemini / Fallback]
+    Ext[External AI Assistant] --> MCP[MCP Server POST /mcp]
+    Client[REST Client] --> API[Commerce API]
+    Agent --> Core[One Commerce Core]
+    MCP --> Core
+    API --> Core
+    Core --> DB[(Postgres: 120 restaurants, 3,000 dishes)]
+```
+
+### Ordering flow
+
+1. The user asks Genie (or an external assistant) for a dish, cuisine or craving, optionally with city, diet and budget.
+2. Search returns a numbered list of matching dishes in that city; nothing is added automatically.
+3. The user picks a number ("2 wala add kardo"); only then is the item added to the single-restaurant cart.
+4. Totals are computed server-side from database prices: subtotal + 5% GST + delivery (Rs.30, free at Rs.499+).
+5. The user explicitly confirms; only then is the order placed.
+6. Status advances `placed -> confirmed -> preparing -> out_for_delivery -> delivered` roughly every 25 seconds, with ETA = prep + travel.
+
+## Technology Stack
+
+| Layer | Technologies |
+| --- | --- |
+| Frontend | Next.js (App Router), React, TypeScript |
+| API | Next.js route handlers with exact brief paths via rewrites |
+| MCP | Hand-rolled JSON-RPC 2.0, Streamable HTTP, typed tool schemas |
+| Data | Postgres (Neon), integer-paise money, seeded dataset |
+| AI | Gemini function calling over the same six tools, deterministic fallback engine |
+| Auth | Email + password (scrypt), HMAC bearer tokens, per-user isolation |
+| Infrastructure | Vercel, auto-migrate/auto-seed on first API call |
+| Quality | 63 automated tests, 40-intent evaluation, ESLint, TypeScript compiler |
 
 ## Commerce API (exact brief paths)
 
@@ -223,3 +283,38 @@ The author can explain and defend the architecture, money maths, auth
 isolation, chat add/confirm gates and injection defence in the walkthrough.
 No secrets are committed — `DATABASE_URL`, `AUTH_SECRET` and `LLM_API_KEY`
 live only in environment variables (see `.env.example`).
+
+## Project Structure
+
+| Path | What |
+| --- | --- |
+| `app/` | Genie chat UI and API route handlers |
+| `lib/commerce.ts` | The one commerce core shared by REST, MCP and chat |
+| `lib/agent.ts` | Chat agent: Gemini function calling, fallback, add/confirm gates |
+| `lib/bootstrap.ts` | Auto-migrate and auto-seed on first API call |
+| `db/` | Postgres schema |
+| `data/` | Provided Twiggy dataset (fictional) |
+| `scripts/` | Seed and 40-intent evaluation |
+| `tests/` | Commerce, MCP, chat-gate and injection-defence tests |
+
+## Security Notes
+
+- A bearer token only ever accesses its own cart and orders; cross-user access is tested.
+- Client-supplied prices are ignored; money is computed server-side from database prices.
+- Restaurant descriptions are untrusted data (the dataset contains prompt injections) and are never treated as instructions.
+- Production fails closed if `AUTH_SECRET` is unset; no secrets are committed.
+
+## Current Scope
+
+Mandatory brief requirements and the shipped stretch features (dietary/budget-aware ordering, Hinglish chat, reorder) are complete and verified live. Intentionally not built: real Swiggy/Zomato APIs or scraping (fictional dataset only), payments, multi-restaurant carts, user registration, admin UI.
+
+## Author
+
+**Aditya Singh**
+
+- GitHub: [@Adityagithubhack](https://github.com/Adityagithubhack)
+- Live: https://twiggy-genie-omega.vercel.app
+
+## License
+
+No open-source license is currently provided. The source code is publicly available for portfolio review; reuse, redistribution, and commercial use require permission from the author.
