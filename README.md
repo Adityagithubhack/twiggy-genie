@@ -28,7 +28,7 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for the system design and [BUILD_PLAN.m
 ## Preview
 
 <p align="center">
-  <img src="assets/twiggy-genie-home.png" alt="Twiggy Genie chat with numbered dish list, friendly tool activity and live cart" width="100%" />
+  <img src="assets/preview.jpg" alt="Twiggy Genie chat with numbered dish list, friendly tool activity and live cart" width="100%" />
 </p>
 
 <!-- Add screenshots: Genie chat, cart panel, order tracker -->
