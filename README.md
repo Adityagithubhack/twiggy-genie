@@ -15,8 +15,8 @@ demo logins below) · **MCP endpoint:** `POST https://twiggy-genie-omega.vercel.
 - ✅ Day 2 (22 Dec): MCP server (`POST /mcp`) + Genie chat (streaming, tool calls, live cart)
 - ✅ Day 3 (23 Dec): hardening, 61 automated tests, eval (40/40 intents), injection defence, natural-language chat + reorder stretch, Genie UI polish (friendly tool-activity steps, cart controls), list-first chat flow (numbered options, add only on pick, near-me)
 - ✅ Day 4 (24 Dec): final README + ARCHITECTURE, judge polish (how-it-works strip, demo-account switch), full verification (tests/eval/typecheck/lint/build + live API/MCP/chat journey), submit-ready
-- ✅ Day 5 (25 Dec): submitted on Accio; mandatory AI walkthrough completed, Round 2 complete (final results 11 Jan 2027)
-- ✅ Post-submission (28 Dec): Swiggy/Zomato-style upgrade within the brief — offers/coupons, veg/non-veg/egg diet filters, cross-restaurant dish search, explore + menu modal, favourites, order history + reorder, checkout with address/payment choice, rider/ETA tracking, and a professional UI redesign (sticky topbar, Genie chat first, unified filter cards, restaurant grid); 72/72 tests
+- ✅ Day 5 (25 Dec): submitted on Accio; mandatory AI walkthrough completed, Round 2 complete
+- ✅ Post-submission (28 Dec): full ordering upgrade within the brief — offers/coupons, veg/non-veg/egg diet filters, cross-restaurant dish search, explore + menu modal, favourites, order history + reorder, checkout with address/payment choice, rider/ETA tracking, and a professional UI redesign (sticky topbar, Genie chat first, unified filter cards, restaurant grid), plus advanced Genie chat search (typo tolerance, preference filters, sorting, follow-up refinements); 78/78 tests
 
 ## Feature-status checklist (honest)
 
@@ -245,11 +245,12 @@ allows ("any stack/AI tools, but understand every line"):
 - **Day 4 (24 Dec):** AI-assisted final documentation (this README,
   ARCHITECTURE.md) and UI polish; full verification re-run before
   submit-ready.
-- **Post-submission (28 Dec):** AI-assisted Swiggy/Zomato-style feature and
+- **Post-submission (28 Dec):** AI-assisted full ordering feature and
   UI upgrade (offers, diet filters, dish search, favourites, reorder,
-  tracking, professional redesign) from the author's own feedback; brief
+  tracking, professional redesign, advanced Genie chat search with typo
+  tolerance, preference filters, sorting and follow-up refinements) from the author's own feedback; brief
   paths, exact six MCP tools and confirm-first rules unchanged, verified
-  with 72/72 tests and live checks.
+  with 78/78 tests and live checks.
 
 The author can explain and defend the architecture, money maths, auth
 isolation, chat add/confirm gates and injection defence in the walkthrough.
