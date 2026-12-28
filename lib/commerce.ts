@@ -106,9 +106,12 @@ export async function searchRestaurants(p: SearchParams) {
      LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
     [...params, pageSize, (page - 1) * pageSize]);
 
+  const total = Number(totalRow?.count ?? 0);
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
   return {
     restaurants: rows.map(restaurantView),
-    page, page_size: pageSize, total: Number(totalRow?.count ?? 0),
+    page, page_size: pageSize, total,
+    total_pages: totalPages, has_next: page < totalPages,
   };
 }
 

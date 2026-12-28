@@ -52,6 +52,9 @@ test("GET /restaurants: pagination is disjoint and complete", async () => {
     .map((r: { id: string }) => r.id);
   assert.equal(ids.length, 120);
   assert.equal(new Set(ids).size, 120);
+  assert.equal(p1.total_pages, 3);
+  assert.equal(p1.has_next, true);
+  assert.equal(p3.has_next, false);
 });
 
 test("GET /restaurants: hostile pagination degrades, never 500s", async () => {
