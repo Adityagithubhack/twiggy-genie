@@ -24,11 +24,34 @@ interface Cart {
   restaurant: { name: string; city: string } | null;
   items: CartItem[];
   subtotal: number; tax: number; delivery_fee: number; total: number; item_count: number;
+  discount?: number; savings?: number;
+  coupon?: { code: string; title: string; applied: boolean; reason?: string } | null;
 }
 interface Order {
   order_id: number; status: string; status_step: number; total: number;
   eta_remaining_minutes: number; restaurant: { name: string };
+  items?: { id: string; name: string; quantity: number; line_total: number }[];
+  subtotal?: number; tax?: number; delivery_fee?: number; discount?: number;
 }
+interface Restaurant {
+  id: string; name: string; city: string; cuisine: string; rating: number;
+  is_open: boolean; price_band: number; veg_share?: number;
+  offer?: { code: string; title: string };
+}
+interface MenuDish {
+  id: string; name: string; category: string; veg_type: string; price: number;
+  rating: number; spice_level: number; available: boolean; prep_minutes: number;
+}
+interface PastOrder {
+  order_id: number; items_summary: string; total: number; status: string;
+  placed_at: string; restaurant: { name: string; city: string } | null;
+}
+interface Offer { code: string; title: string; description: string }
+const CUISINE_EMOJI: Record<string, string> = {
+  "South Indian": "🥘", Biryani: "🍗", "North Indian": "🍛", Chinese: "🥡",
+  Italian: "🍕", Continental: "🍝", Mexican: "🌮", Thai: "🍜",
+  Desserts: "🍮", Street: "🌯", Healthy: "🥗", Mughlai: "🍖",
+};
 
 const SUGGESTED = [
   "🌶️ Spicy veg South Indian in Bengaluru under 400, no peanuts",
@@ -116,14 +139,49 @@ export default function Home() {
   const [lastOptions, setLastOptions] = useState<ChatOption[]>([]);
   const [order, setOrder] = useState<Order | null>(null);
   const [dbDown, setDbDown] = useState(false);
+  const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
+  const [exploreCity, setExploreCity] = useState("All");
+  const [vegFriendly, setVegFriendly] = useState(false);
+  const [exploreSort, setExploreSort] = useState("rating");
+  const [menuFor, setMenuFor] = useState<Restaurant | null>(null);
+  const [menuItems, setMenuItems] = useState<MenuDish[]>([]);
+  const [menuVegOnly, setMenuVegOnly] = useState(false);
+  const [menuSort, setMenuSort] = useState("rating");
+  const [menuQuery, setMenuQuery] = useState("");
+  const [offers, setOffers] = useState<Offer[]>([]);
+  const [coupon, setCoupon] = useState("");
+  const [appliedCoupon, setAppliedCoupon] = useState("");
+  const [pastOrders, setPastOrders] = useState<PastOrder[]>([]);
+  const [notice, setNotice] = useState("");
   const logRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: "smooth" }); }, [messages]);
 
-  const refreshCart = useCallback(async (tok: string) => {
-    const res = await fetch("/cart", { headers: { authorization: `Bearer ${tok}` } });
+  const refreshCart = useCallback(async (tok: string, code = appliedCoupon) => {
+    const qs = code ? `?coupon=${encodeURIComponent(code)}` : "";
+    const res = await fetch(`/cart${qs}`, { headers: { authorization: `Bearer ${tok}` } });
     if (res.ok) { setCart(await res.json()); setDbDown(false); }
     else if (res.status === 503) setDbDown(true);
+  }, [appliedCoupon]);
+
+  const refreshPastOrders = useCallback(async (tok: string) => {
+    const res = await fetch("/orders?limit=5", { headers: { authorization: `Bearer ${tok}` } });
+    if (res.ok) setPastOrders((await res.json()).orders ?? []);
+  }, []);
+
+  // Explore strip: real restaurant cards from the Commerce API.
+  useEffect(() => {
+    const qs = new URLSearchParams({ open_only: "true", page_size: "12", sort: exploreSort });
+    if (exploreCity !== "All") qs.set("city", exploreCity);
+    if (vegFriendly) qs.set("veg_friendly", "true");
+    fetch(`/restaurants?${qs}`).then((r) => r.ok ? r.json() : null)
+      .then((d) => { if (d) setRestaurants(d.restaurants ?? []); })
+      .catch(() => {});
+  }, [exploreCity, vegFriendly, exploreSort]);
+
+  useEffect(() => {
+    fetch("/offers").then((r) => r.ok ? r.json() : null)
+      .then((d) => { if (d) setOffers(d.offers ?? []); }).catch(() => {});
   }, []);
 
   // Restore a previous demo login so a refresh keeps the cart panel.
@@ -132,7 +190,7 @@ export default function Home() {
     const savedName = localStorage.getItem("twiggy_name");
     // One-time hydration from localStorage (unavailable during SSR).
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (saved) { setToken(saved); setUserName(savedName ?? ""); refreshCart(saved); }
+    if (saved) { setToken(saved); setUserName(savedName ?? ""); refreshCart(saved); refreshPastOrders(saved); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -166,10 +224,12 @@ export default function Home() {
     localStorage.setItem("twiggy_token", data.token);
     localStorage.setItem("twiggy_name", data.user.name);
     refreshCart(data.token);
+    refreshPastOrders(data.token);
   }
 
   function logout() {
     setToken(null); setUserName(""); setCart(null); setOrder(null);
+    setPastOrders([]); setAppliedCoupon(""); setCoupon("");
     localStorage.removeItem("twiggy_token");
     localStorage.removeItem("twiggy_name");
   }
@@ -210,6 +270,65 @@ export default function Home() {
       body: JSON.stringify({ menu_item_id: item.id, quantity: item.quantity - 1 }),
     });
   });
+
+  const fetchMenu = useCallback(async (r: Restaurant, vegOnly: boolean, sort: string) => {
+    const qs = new URLSearchParams({ sort });
+    if (vegOnly) qs.set("veg", "true");
+    const res = await fetch(`/restaurants/${r.id}/menu?${qs}`);
+    if (res.ok) setMenuItems((await res.json()).items ?? []);
+  }, []);
+  function openMenu(r: Restaurant) {
+    setMenuItems([]); setMenuQuery(""); setMenuFor(r); // effect below fetches
+  }
+  // Menu fetch is an external-system sync; setState lands after await.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { if (menuFor) fetchMenu(menuFor, menuVegOnly, menuSort); },
+    [menuFor, menuVegOnly, menuSort, fetchMenu]);
+
+  async function addDish(dish: MenuDish) {
+    if (!token) { setNotice("Pehle demo login karo, phir ADD dabao 🧞"); return; }
+    await cartAction(() => fetch("/cart/items", {
+      method: "POST", headers: { ...auth(), "content-type": "application/json" },
+      body: JSON.stringify({ menu_item_id: dish.id, quantity: 1 }),
+    }));
+    setNotice(`✅ ${dish.name} cart me add ho gaya`);
+  }
+
+  async function applyCoupon(code: string) {
+    const clean = code.trim().toUpperCase();
+    if (!clean || !token) return;
+    setAppliedCoupon(clean); setCoupon(clean);
+    await refreshCart(token, clean);
+  }
+
+  /** Direct checkout when a coupon is applied (chat confirm has no coupon);
+   *  the click itself is the explicit confirmation, same rule as chat. */
+  async function placeOrderDirect() {
+    if (!token || busy) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/orders", {
+        method: "POST", headers: { ...auth(), "content-type": "application/json" },
+        body: JSON.stringify({ coupon: appliedCoupon || undefined }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setNotice(`🎉 Order #${data.order_id} placed · ₹${data.total}`);
+        setAppliedCoupon(""); setCoupon("");
+        await refreshOrder(token, data.order_id);
+        await refreshCart(token, "");
+        refreshPastOrders(token);
+      } else setNotice(data?.error?.message ?? "Order nahi ho paya, phir try karo.");
+    } finally { setBusy(false); }
+  }
+
+  async function reorderPast(id: number) {
+    if (!token) return;
+    const res = await fetch(`/orders/${id}/reorder`, { method: "POST", headers: auth() });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) { setCart(data); setNotice(`🔁 Order #${id} cart me wapas aa gaya — confirm karke order karo`); }
+    else setNotice(data?.error?.message ?? "Reorder nahi ho paya.");
+  }
 
   function patchLast(fn: (m: Msg) => Msg) {
     setMessages((m) => { const copy = [...m]; copy[copy.length - 1] = fn(copy[copy.length - 1]); return copy; });
@@ -282,6 +401,7 @@ export default function Home() {
     } finally {
       setBusy(false);
       refreshCart(token);
+      refreshPastOrders(token);
     }
   }
 
@@ -325,6 +445,49 @@ export default function Home() {
           <p className="muted">Set <code>DATABASE_URL</code> (Neon Postgres) and run <code>npm run seed</code> — see README. The UI still renders; ordering needs the DB.</p>
         </div>
       )}
+
+
+      <section className="explore" aria-label="Explore restaurants">
+        <div className="explore-head">
+          <h2>🍴 Explore restaurants</h2>
+          <div className="explore-filters">
+            <button className={`chip ${vegFriendly ? "on" : ""}`} aria-pressed={vegFriendly}
+              onClick={() => setVegFriendly((v) => !v)}>🟢 Veg-friendly</button>
+            <select value={exploreSort} onChange={(e) => setExploreSort(e.target.value)}
+              aria-label="Sort restaurants">
+              <option value="rating">Top rated</option>
+              <option value="price_low">Price: low to high</option>
+              <option value="price_high">Price: high to low</option>
+            </select>
+          </div>
+        </div>
+        <div className="prompts city-row" aria-label="Filter by city">
+          {["All", ...CITY_CHIPS].map((c) => (
+            <button key={c} className={exploreCity === c ? "chip-on" : ""}
+              onClick={() => setExploreCity(c)}>{c}</button>
+          ))}
+        </div>
+        <div className="rest-row">
+          {restaurants.map((r) => (
+            <button key={r.id} className="rest-card" onClick={() => openMenu(r)}>
+              <span className="rest-emoji">{CUISINE_EMOJI[r.cuisine] ?? "🍽️"}</span>
+              {r.offer && <span className="offer-ribbon">{r.offer.title} · {r.offer.code}</span>}
+              <span className="rest-name">{r.name}</span>
+              <span className="rest-meta">
+                <span className="rating">★ {r.rating.toFixed(1)}</span>
+                {" "}{r.cuisine} · {r.city}
+              </span>
+              <span className="rest-meta">
+                {"₹".repeat(r.price_band)}
+                {r.veg_share != null && <> · 🟢 {r.veg_share}% veg menu</>}
+              </span>
+            </button>
+          ))}
+          {restaurants.length === 0 && <p className="muted">Restaurants load ho rahe hain…</p>}
+        </div>
+      </section>
+
+      {notice && <div className="notice" role="status">{notice}</div>}
 
       <div className="grid">
         <section className="card chat-card">
@@ -441,13 +604,49 @@ export default function Home() {
                       : <>🎉 You unlocked <strong>free delivery</strong></>}
                     <div className="free-bar"><span style={{ width: `${Math.min(100, (cart.subtotal / FREE_DELIVERY_AT) * 100)}%` }} /></div>
                   </div>
+                  <div className="offers">
+                    <strong>🎟️ Offers</strong>
+                    <div className="offer-chips">
+                      {offers.map((o) => (
+                        <button key={o.code}
+                          className={appliedCoupon === o.code ? "on" : ""}
+                          onClick={() => applyCoupon(o.code)} disabled={busy || cartBusy}
+                          title={o.description}>
+                          {o.code} · {o.title}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="coupon-row">
+                      <input value={coupon} onChange={(e) => setCoupon(e.target.value.toUpperCase())}
+                        placeholder="Coupon code" aria-label="Coupon code" />
+                      <button onClick={() => applyCoupon(coupon)} disabled={busy || cartBusy || !coupon.trim()}>
+                        Apply
+                      </button>
+                      {appliedCoupon && (
+                        <button className="ghost danger" onClick={() => {
+                          setAppliedCoupon(""); setCoupon(""); if (token) refreshCart(token, "");
+                        }}>Remove</button>
+                      )}
+                    </div>
+                    {cart.coupon && !cart.coupon.applied && cart.coupon.reason && (
+                      <p className="muted">{cart.coupon.reason}</p>
+                    )}
+                    {(cart.savings ?? 0) > 0 && (
+                      <p className="savings">🎉 You are saving ₹{cart.savings} on this order</p>
+                    )}
+                  </div>
                   <div className="totals">
                     <div className="row"><span>Subtotal</span><span>₹{cart.subtotal}</span></div>
+                    {(cart.discount ?? 0) > 0 && (
+                      <div className="row discount"><span>Coupon {cart.coupon?.code}</span>
+                        <span>−₹{cart.discount}</span></div>
+                    )}
                     <div className="row"><span>GST (5%)</span><span>₹{cart.tax}</span></div>
                     <div className="row"><span>Delivery</span><span>{cart.delivery_fee === 0 ? "Free 🎉" : `₹${cart.delivery_fee}`}</span></div>
                     <div className="row grand"><span>Total</span><span>₹{cart.total}</span></div>
                   </div>
-                  <button className="primary big" onClick={() => send("confirm")} disabled={busy || cartBusy}>
+                  <button className="primary big" disabled={busy || cartBusy}
+                    onClick={() => appliedCoupon ? placeOrderDirect() : send("confirm")}>
                     ✅ Confirm &amp; place order · ₹{cart.total}
                   </button>
                   <p className="muted center">Genie never orders without your confirmation.</p>
@@ -467,15 +666,103 @@ export default function Home() {
                   </div>
                 ))}
               </div>
+              <div className="track-bar" aria-hidden="true">
+                <span style={{ width: `${(order.status_step / ORDER_STEPS.length) * 100}%` }} />
+              </div>
               <p className="order-meta">
                 <strong>{order.status.replaceAll("_", " ")}</strong>
-                {order.status !== "delivered" && <> · ETA ~{order.eta_remaining_minutes} min</>}
+                {order.status !== "delivered"
+                  ? <> · 🛵 rider on the way · ETA ~{order.eta_remaining_minutes} min</>
+                  : <> · 🎉 Enjoy your meal!</>}
                 {" "}· ₹{order.total}
+                {(order.discount ?? 0) > 0 && <> · saved ₹{order.discount}</>}
               </p>
+              {order.items && order.items.length > 0 && (
+                <ul className="order-items">
+                  {order.items.map((i) => (
+                    <li key={i.id}><span>{i.quantity} × {i.name}</span><span>₹{i.line_total}</span></li>
+                  ))}
+                </ul>
+              )}
+              {order.status === "delivered" && (
+                <button className="primary big" onClick={() => reorderPast(order.order_id)}>
+                  🔁 Reorder same meal
+                </button>
+              )}
+            </section>
+          )}
+
+          {token && pastOrders.length > 0 && (
+            <section className="card past-card">
+              <h2>🧾 Past orders</h2>
+              {pastOrders.map((o) => (
+                <div className="past-row" key={o.order_id}>
+                  <div className="past-main">
+                    <strong>{o.restaurant?.name ?? "Restaurant"}</strong>
+                    <span className="muted">{o.items_summary}</span>
+                    <span className="muted">₹{o.total} · {o.status.replaceAll("_", " ")}</span>
+                  </div>
+                  <button className="reorder-btn" onClick={() => reorderPast(o.order_id)}
+                    disabled={busy || cartBusy}>🔁 Reorder</button>
+                </div>
+              ))}
             </section>
           )}
         </aside>
       </div>
+
+
+      {menuFor && (
+        <div className="modal-backdrop" onClick={() => setMenuFor(null)}>
+          <div className="modal" role="dialog" aria-label={`Menu of ${menuFor.name}`}
+            onClick={(e) => e.stopPropagation()}>
+            <div className="card-head">
+              <h2>{CUISINE_EMOJI[menuFor.cuisine] ?? "🍽️"} {menuFor.name}
+                <span className="muted"> · {menuFor.cuisine}, {menuFor.city} · ★ {menuFor.rating.toFixed(1)}</span>
+              </h2>
+              <button className="remove" onClick={() => setMenuFor(null)} aria-label="Close menu">×</button>
+            </div>
+            {menuFor.offer && (
+              <p className="savings">🎟️ {menuFor.offer.title} — code {menuFor.offer.code} cart me apply karo</p>
+            )}
+            <div className="menu-filters">
+              <button className={`chip ${menuVegOnly ? "on" : ""}`} aria-pressed={menuVegOnly}
+                onClick={() => setMenuVegOnly((v) => !v)}>🟢 Veg only</button>
+              <select value={menuSort} onChange={(e) => setMenuSort(e.target.value)}
+                aria-label="Sort dishes">
+                <option value="rating">Top rated</option>
+                <option value="price_low">Price: low to high</option>
+                <option value="price_high">Price: high to low</option>
+              </select>
+              <input value={menuQuery} onChange={(e) => setMenuQuery(e.target.value)}
+                placeholder="Search dish…" aria-label="Search dish in menu" />
+            </div>
+            <div className="menu-list">
+              {menuItems
+                .filter((d) => d.name.toLowerCase().includes(menuQuery.trim().toLowerCase()))
+                .map((d) => (
+                <div className="dish-row" key={d.id}>
+                  <span className={`veg-dot ${d.veg_type}`} title={d.veg_type} />
+                  <div className="dish-main">
+                    <strong>{d.name}</strong>
+                    <span className="muted">
+                      {d.category} · ★ {d.rating.toFixed(1)}
+                      {d.spice_level > 0 && <> · {"🌶️".repeat(Math.min(3, d.spice_level))}</>}
+                      {" "}· {d.prep_minutes} min
+                    </span>
+                    <span className="dish-price">₹{d.price}</span>
+                  </div>
+                  <button className="add-btn" disabled={!d.available || cartBusy || busy}
+                    onClick={() => addDish(d)}>
+                    {d.available ? "ADD +" : "Sold out"}
+                  </button>
+                </div>
+              ))}
+              {menuItems.length === 0 && <p className="muted center">Menu load ho raha hai…</p>}
+            </div>
+          </div>
+        </div>
+      )}
 
       <footer>
         Commerce API: <code>GET /restaurants</code> · <code>GET /restaurants/:id/menu</code> ·{" "}
