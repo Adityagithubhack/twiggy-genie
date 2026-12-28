@@ -847,7 +847,11 @@ async function runFallback(
       const goodNames = new Set(found.filter((c) => c.score >= 2)
         .map((c) => c.dish.name.toLowerCase().replace(/\(.*\)/, "").trim()));
       if (goodNames.size >= 5) break;
-      if (!queries.some((x) => x.score >= 2) && found.length >= 10) break;
+      // Generic/closest scans: keep going until enough DISTINCT dishes,
+      // or the top-5 picker (name dedupe, max 2 per restaurant) starves.
+      const distinctNames = new Set(found.map((c) =>
+        c.dish.name.toLowerCase().replace(/\(.*\)/, "").trim()));
+      if (!queries.some((x) => x.score >= 2) && distinctNames.size >= 8) break;
     }
     return found;
   };
