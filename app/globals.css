@@ -305,3 +305,45 @@ select {
   font-weight: 800; border-radius: 11px; padding: 8px 13px; white-space: nowrap;
 }
 .reorder-btn:hover:not(:disabled) { background: var(--brand); color: #fff; }
+
+/* ---------- advanced Swiggy-style UI ---------- */
+.segmented { display: inline-flex; background: #fff; border: 1.5px solid var(--line); border-radius: 999px; padding: 3px; gap: 2px; flex-wrap: wrap; }
+.segmented button { border: 0; background: none; border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 700; color: var(--muted); }
+.segmented button.on { background: var(--brand); color: #fff; box-shadow: 0 3px 10px rgba(234,88,12,.3); }
+.search-row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.search-row input { flex: 1; min-width: 220px; padding: 12px 16px; border: 1.5px solid var(--line); border-radius: 999px; outline: none; background: #fff; }
+.search-row input:focus { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+.offers-strip { margin-top: 18px; }
+.offers-strip h2 { margin: 0 0 10px; font-size: 20px; }
+.offer-banner-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(230px, 280px); gap: 12px; overflow-x: auto; padding-bottom: 8px; }
+.offer-banner { text-align: left; border: 0; border-radius: 18px; padding: 16px; color: #fff; display: grid; gap: 4px; background: linear-gradient(120deg, #1d4ed8, #2563eb 55%, #0ea5e9); box-shadow: var(--shadow); }
+.offer-banner:nth-child(2) { background: linear-gradient(120deg, #7c2d12, #ea580c 60%, #f59e0b); }
+.offer-banner:nth-child(3) { background: linear-gradient(120deg, #14532d, #15803d 60%, #22c55e); }
+.offer-banner strong { font-size: 17px; } .offer-banner span { font-size: 13px; opacity: .92; }
+.fav-btn { position: absolute; top: 10px; left: 10px; border: 0; background: rgba(255,255,255,.9); width: 34px; height: 34px; border-radius: 50%; font-size: 16px; box-shadow: 0 3px 10px rgba(0,0,0,.12); z-index: 2; }
+.rest-card .rest-emoji { margin-top: 18px; }
+.diet-bar { display: flex; height: 7px; border-radius: 999px; overflow: hidden; background: #f5f5f4; margin-top: 3px; }
+.diet-bar i { display: block; height: 100%; }
+.diet-bar .veg { background: #22c55e; } .diet-bar .nonveg { background: #ef4444; } .diet-bar .egg { background: #f59e0b; }
+.skeleton { min-height: 190px; background: linear-gradient(100deg, #fff 40%, #ffedd5 50%, #fff 60%); background-size: 200% 100%; animation: shimmer 1.2s infinite; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+.load-more { border: 1.5px solid var(--brand); background: #fff; color: var(--brand-dark); font-weight: 800; border-radius: 999px; padding: 10px 20px; margin-top: 4px; }
+.load-more:hover:not(:disabled) { background: var(--brand); color: #fff; }
+.dish-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 13px; margin-top: 13px; }
+.dish-card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 15px; box-shadow: var(--shadow); display: grid; gap: 5px; align-content: start; }
+.dish-card-head { display: flex; align-items: center; gap: 8px; }
+.dish-card-head .rating { margin-left: auto; }
+.bestseller { background: #fef3c7; color: #92400e; font-size: 11px; font-weight: 850; border-radius: 999px; padding: 3px 8px; white-space: nowrap; }
+.dish-card-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 7px; }
+.checkout-box { margin-top: 16px; border-top: 1.5px dashed var(--line); padding-top: 13px; display: grid; gap: 10px; }
+.checkout-box label { display: grid; gap: 6px; font-weight: 700; font-size: 14px; }
+.checkout-box input { padding: 11px 13px; border: 1.5px solid var(--line); border-radius: 12px; outline: none; font-weight: 400; }
+.checkout-box input:focus { border-color: var(--brand); }
+.checkout-box p { margin: 0; }
+.rider-card { display: flex; gap: 11px; align-items: center; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 15px; padding: 11px 13px; margin-top: 12px; }
+.rider-card > div { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.rider-avatar { font-size: 27px; }
+@media (max-width: 640px) {
+  .explore-filters { width: 100%; } .segmented { flex: 1; } .segmented button { flex: 1; padding: 6px 7px; }
+  .dish-grid { grid-template-columns: 1fr; }
+}

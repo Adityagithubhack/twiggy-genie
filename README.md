@@ -86,8 +86,9 @@ brief's exact paths at the root.
 
 | Method & path | Auth | Notes |
 |---|---|---|
-| `GET /restaurants?query=&cuisine=&city=&area=&open_only=&veg_friendly=&min_rating=&sort=&page=&page_size=` | – | Search + filters (incl. veg-friendly ≥60% veg menu, rating, price sort) + pagination; each card carries an offer + veg share |
-| `GET /restaurants/:id/menu?veg=true&veg_type=&query=&category=&sort=&max_price=` | – | Categories, veg filter, item search, price/rating sort, budget cap |
+| `GET /restaurants?query=&cuisine=&city=&area=&open_only=&diet=veg\|nonveg\|egg&price_band=&min_rating=&sort=&page=&page_size=` | – | Search + filters (diet focus: veg ≥60%, non-veg ≥25%, egg ≥10% of menu; rating, price band/sort) + pagination; each card carries an offer + veg/non-veg/egg menu mix |
+| `GET /restaurants/:id/menu?veg_type=veg\|egg\|nonveg&jain=&query=&category=&sort=&max_price=&min_rating=&max_spice=` | – | Categories, veg/non-veg/egg + Jain filters, item search, price/rating sort, budget/spice caps |
+| `GET /dishes?query=&city=&veg_type=&max_price=&min_rating=&jain=&sort=&page=` | – | Cross-restaurant dish search; each dish carries its restaurant + bestseller flag |
 | `POST /auth/login` | – | Email + password → bearer token |
 | `POST /cart/items` `{menu_item_id, quantity}` | Bearer | Single-restaurant cart; closed → `409 restaurant_closed` |
 | `GET /cart` | Bearer | Server totals: subtotal + 5% GST + delivery (Rs.30, free ≥ Rs.499) |
