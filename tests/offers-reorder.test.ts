@@ -96,3 +96,39 @@ test("coupon discount survives into the placed order + tracking bill", async () 
   assert.equal(tracked.discount, before.discount);
   assert.equal(tracked.total, before.total);
 });
+
+test("non-veg + egg diet filters mirror veg-friendly", async () => {
+  const { searchDishes } = await import("../lib/commerce");
+  const nonveg = await searchRestaurants({ diet: "nonveg", openOnly: true, pageSize: 50 });
+  assert.ok(nonveg.total > 0 && nonveg.total < 120);
+  for (const r of nonveg.restaurants) {
+    assert.ok((r.nonveg_share ?? 0) >= 25, r.name);
+    assert.ok(r.diet_label);
+  }
+  const egg = await searchRestaurants({ diet: "egg", openOnly: true, pageSize: 50 });
+  assert.ok(egg.total > 0);
+  for (const r of egg.restaurants) assert.ok((r.egg_share ?? 0) >= 10, r.name);
+  const band = await searchRestaurants({ priceBand: 1, pageSize: 50 });
+  assert.ok(band.restaurants.every((r) => r.price_band === 1));
+
+  const dishes = await searchDishes(
+    { query: "biryani", vegType: "nonveg", maxPrice: 500, pageSize: 20 });
+  assert.ok(dishes.total > 0);
+  assert.ok(dishes.dishes.every((d) => d.veg_type === "nonveg" && d.price <= 500));
+  assert.ok(dishes.dishes.every((d) => d.restaurant.name && d.restaurant.is_open));
+  const vegDishes = await searchDishes({ vegType: "veg", minRating: 4.5, pageSize: 20 });
+  assert.ok(vegDishes.dishes.every((d) => d.veg && d.rating >= 4.5 && d.bestseller));
+  await assert.rejects(searchDishes({ vegType: "vegan" }), /veg_type must be/);
+});
+
+test("menu jain + spice + rating filters", async () => {
+  const { restaurants } = await searchRestaurants({ openOnly: true, pageSize: 20 });
+  let found = 0;
+  for (const r of restaurants) {
+    const menu = await getMenu(r.id, { jainOnly: true, maxSpice: 2, minRating: 4 });
+    assert.ok(menu.items.every((i) => i.jain_friendly && i.spice_level <= 2 && i.rating >= 4));
+    found += menu.items.length;
+    if (found > 0) break;
+  }
+  assert.ok(found > 0);
+});

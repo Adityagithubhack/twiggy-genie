@@ -16,6 +16,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       sort: (["rating", "price_low", "price_high"].includes(q.get("sort") ?? "")
         ? q.get("sort") : undefined) as "rating" | "price_low" | "price_high" | undefined,
       maxPrice: q.get("max_price") != null ? Number(q.get("max_price")) : undefined,
+      jainOnly: q.get("jain") === "true",
+      minRating: q.get("min_rating") != null ? Number(q.get("min_rating")) : undefined,
+      maxSpice: q.get("max_spice") != null ? Number(q.get("max_spice")) : undefined,
     });
     return Response.json(result);
   } catch (err) {

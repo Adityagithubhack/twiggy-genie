@@ -83,14 +83,24 @@ interface RestaurantRow {
   is_open: boolean; price_band: number;
 }
 
-export function restaurantView(r: RestaurantRow & { veg_share?: string | number | null }) {
+export function restaurantView(r: RestaurantRow & {
+  veg_share?: string | number | null; nonveg_share?: string | number | null;
+  egg_share?: string | number | null;
+}) {
+  const pct = (v?: string | number | null) =>
+    v == null ? undefined : Math.round(Number(v) * 100);
+  const veg = pct(r.veg_share), nonveg = pct(r.nonveg_share), egg = pct(r.egg_share);
   return {
     id: r.id, name: r.name, city: r.city, cuisine: r.cuisine,
     description: r.description, rating: Number(r.rating),
     open_hours: r.open_hours, is_open: r.is_open, price_band: r.price_band,
     lat: r.lat, lng: r.lng,
     offer: offerForRestaurant(r.id),
-    ...(r.veg_share != null ? { veg_share: Math.round(Number(r.veg_share) * 100) } : {}),
+    ...(veg != null ? { veg_share: veg } : {}),
+    ...(nonveg != null ? { nonveg_share: nonveg } : {}),
+    ...(egg != null ? { egg_share: egg } : {}),
+    ...(veg != null ? { diet_label: veg >= 60 ? "Veg-friendly"
+      : (nonveg ?? 0) >= 25 ? "Non-veg friendly" : "Veg + non-veg" } : {}),
   };
 }
 
@@ -118,6 +128,9 @@ export interface SearchParams {
   openOnly?: boolean; page?: number; pageSize?: number;
   /** Only restaurants whose menu is mostly vegetarian (>=60% veg dishes). */
   vegFriendly?: boolean;
+  /** Diet focus: veg >=60% veg, nonveg >=25% non-veg, egg >=10% egg dishes. */
+  diet?: "veg" | "nonveg" | "egg";
+  priceBand?: number;
   minRating?: number;
   sort?: "rating" | "price_low" | "price_high";
 }
@@ -146,17 +159,25 @@ export async function searchRestaurants(p: SearchParams) {
   if (typeof p.minRating === "number" && Number.isFinite(p.minRating)) {
     add("rating >= ?", Math.min(5, Math.max(0, p.minRating)));
   }
-  if (p.vegFriendly) {
+  if (typeof p.priceBand === "number" && Number.isFinite(p.priceBand)) {
+    add("price_band = ?", Math.min(4, Math.max(1, Math.floor(p.priceBand))));
+  }
+  const diet = p.diet ?? (p.vegFriendly ? "veg" : undefined);
+  if (diet) {
     // Mostly-veg menus (>=60% veg dishes). Computed in JS from one
     // aggregate query: HAVING/correlated subqueries are not portable
     // to the in-memory test Postgres.
-    const agg = await query<{ restaurant_id: string; veg: string; total: string }>(
+    const agg = await query<{ restaurant_id: string; veg: string; nonveg: string; egg: string; total: string }>(
       `SELECT restaurant_id,
          SUM(CASE WHEN veg_type = 'veg' THEN 1 ELSE 0 END)::text AS veg,
+         SUM(CASE WHEN veg_type = 'nonveg' THEN 1 ELSE 0 END)::text AS nonveg,
+         SUM(CASE WHEN veg_type = 'egg' THEN 1 ELSE 0 END)::text AS egg,
          COUNT(*)::text AS total
        FROM menu_items GROUP BY restaurant_id`);
+    const minShare = diet === "veg" ? 0.6 : diet === "nonveg" ? 0.25 : 0.1;
     const ids = agg
-      .filter((a) => Number(a.total) > 0 && Number(a.veg) * 5 >= Number(a.total) * 3)
+      .filter((a) => Number(a.total) > 0 &&
+        Number(a[diet]) / Number(a.total) >= minShare)
       .map((a) => a.restaurant_id);
     if (!ids.length) where.push("1 = 0");
     else {
@@ -180,25 +201,34 @@ export async function searchRestaurants(p: SearchParams) {
     [...params, pageSize, (page - 1) * pageSize]);
   // Veg share for the page (one aggregate query; no correlated subquery,
   // which the in-memory test Postgres cannot execute).
-  const vegShare = new Map<string, number>();
+  const dietShare = new Map<string, { veg: number; nonveg: number; egg: number }>();
   if (rows.length) {
-    const agg = await query<{ restaurant_id: string; veg: string; total: string }>(
+    const agg = await query<{ restaurant_id: string; veg: string; nonveg: string; egg: string; total: string }>(
       `SELECT restaurant_id,
          SUM(CASE WHEN veg_type = 'veg' THEN 1 ELSE 0 END)::text AS veg,
+         SUM(CASE WHEN veg_type = 'nonveg' THEN 1 ELSE 0 END)::text AS nonveg,
+         SUM(CASE WHEN veg_type = 'egg' THEN 1 ELSE 0 END)::text AS egg,
          COUNT(*)::text AS total
        FROM menu_items
        WHERE restaurant_id IN (${rows.map((_, i) => `$${i + 1}`).join(", ")})
        GROUP BY restaurant_id`,
       rows.map((r) => r.id));
     for (const a of agg) {
-      vegShare.set(a.restaurant_id, Number(a.total) ? Number(a.veg) / Number(a.total) : 0);
+      const total = Number(a.total) || 1;
+      dietShare.set(a.restaurant_id, {
+        veg: Number(a.veg) / total, nonveg: Number(a.nonveg) / total,
+        egg: Number(a.egg) / total,
+      });
     }
   }
 
   const total = Number(totalRow?.count ?? 0);
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   return {
-    restaurants: rows.map((r) => restaurantView({ ...r, veg_share: vegShare.get(r.id) ?? null })),
+    restaurants: rows.map((r) => restaurantView({ ...r,
+      veg_share: dietShare.get(r.id)?.veg ?? null,
+      nonveg_share: dietShare.get(r.id)?.nonveg ?? null,
+      egg_share: dietShare.get(r.id)?.egg ?? null })),
     page, page_size: pageSize, total,
     total_pages: totalPages, has_next: page < totalPages,
   };
@@ -216,7 +246,8 @@ export async function getRestaurant(id: string): Promise<RestaurantRow> {
 export async function getMenu(
   restaurantId: string,
   opts: { vegOnly?: boolean; vegType?: string; query?: string; category?: string;
-    sort?: "rating" | "price_low" | "price_high"; maxPrice?: number } = {},
+    sort?: "rating" | "price_low" | "price_high"; maxPrice?: number;
+    jainOnly?: boolean; minRating?: number; maxSpice?: number } = {},
 ) {
   if (opts.vegType && !["veg", "egg", "nonveg"].includes(opts.vegType)) {
     throw new ApiError(400, "invalid_veg_type",
@@ -234,6 +265,15 @@ export async function getMenu(
   if (category) { params.push(like(category)); where.push(`category ILIKE $${params.length}`); }
   if (queryText) { params.push(like(queryText)); where.push(`name ILIKE $${params.length}`); }
 
+  if (opts.jainOnly) where.push("jain_friendly = true");
+  if (typeof opts.minRating === "number" && Number.isFinite(opts.minRating)) {
+    params.push(Math.min(5, Math.max(0, opts.minRating)));
+    where.push(`rating >= $${params.length}`);
+  }
+  if (typeof opts.maxSpice === "number" && Number.isFinite(opts.maxSpice)) {
+    params.push(Math.min(5, Math.max(0, Math.floor(opts.maxSpice))));
+    where.push(`spice_level <= $${params.length}`);
+  }
   if (typeof opts.maxPrice === "number" && Number.isFinite(opts.maxPrice) && opts.maxPrice > 0) {
     params.push(Math.round(opts.maxPrice * 100));
     where.push(`price_paise <= $${params.length}`);
@@ -248,6 +288,73 @@ export async function getMenu(
   const categories: Record<string, typeof items> = {};
   for (const item of items) (categories[item.category] ??= []).push(item);
   return { restaurant: restaurantView(restaurant), categories, items, total: items.length };
+}
+
+/** Cross-restaurant dish search (Swiggy-style "search for a dish"):
+ *  every result carries its restaurant, so ADD works straight from search.
+ *  Read-only discovery; ordering still goes through cart + confirmation. */
+export async function searchDishes(p: {
+  query?: string; city?: string; vegType?: string; maxPrice?: number;
+  minRating?: number; jainOnly?: boolean; sort?: "rating" | "price_low" | "price_high";
+  page?: number; pageSize?: number;
+} = {}) {
+  if (p.vegType && !["veg", "egg", "nonveg"].includes(p.vegType)) {
+    throw new ApiError(400, "invalid_veg_type",
+      `veg_type must be veg, egg or nonveg (got "${p.vegType}").`);
+  }
+  const page = Math.min(10_000, pageNum(p.page, 1));
+  const pageSize = Math.min(50, pageNum(p.pageSize, 20));
+  const where = ["mi.available = true", "r.is_open = true"];
+  const params: unknown[] = [];
+  const add = (clause: string, value: unknown) => {
+    params.push(value); where.push(clause.replace("?", `$${params.length}`));
+  };
+  const q = clean(p.query);
+  if (q) { const v = like(q); params.push(v, v);
+    where.push(`(mi.name ILIKE $${params.length - 1} OR mi.category ILIKE $${params.length})`); }
+  const city = clean(p.city);
+  if (city) add("r.city ILIKE ?", like(city));
+  if (p.vegType) add("mi.veg_type = ?", p.vegType);
+  if (p.jainOnly) where.push("mi.jain_friendly = true");
+  if (typeof p.maxPrice === "number" && Number.isFinite(p.maxPrice) && p.maxPrice > 0) {
+    add("mi.price_paise <= ?", Math.round(p.maxPrice * 100));
+  }
+  if (typeof p.minRating === "number" && Number.isFinite(p.minRating)) {
+    add("mi.rating >= ?", Math.min(5, Math.max(0, p.minRating)));
+  }
+  const whereSql = `WHERE ${where.join(" AND ")}`;
+  const totalRow = await queryOne<{ count: string }>(
+    `SELECT COUNT(*)::text AS count FROM menu_items mi
+     JOIN restaurants r ON r.id = mi.restaurant_id ${whereSql}`, params);
+  const orderBy = p.sort === "price_low" ? "mi.price_paise ASC, mi.rating DESC, mi.id"
+    : p.sort === "price_high" ? "mi.price_paise DESC, mi.rating DESC, mi.id"
+    : "mi.rating DESC, mi.price_paise ASC, mi.id";
+  const rows = await query<MenuItemRow & {
+    r_name: string; r_city: string; r_cuisine: string; r_rating: string;
+    r_price_band: number; r_open_hours: string;
+  }>(
+    `SELECT mi.*, r.name AS r_name, r.city AS r_city, r.cuisine AS r_cuisine,
+       r.rating AS r_rating, r.price_band AS r_price_band, r.open_hours AS r_open_hours
+     FROM menu_items mi JOIN restaurants r ON r.id = mi.restaurant_id
+     ${whereSql} ORDER BY ${orderBy}
+     LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+    [...params, pageSize, (page - 1) * pageSize]);
+  const total = Number(totalRow?.count ?? 0);
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  return {
+    dishes: rows.map((r) => ({
+      ...menuItemView(r),
+      bestseller: Number(r.rating) >= 4.5,
+      restaurant: {
+        id: r.restaurant_id, name: r.r_name, city: r.r_city, cuisine: r.r_cuisine,
+        rating: Number(r.r_rating), price_band: r.r_price_band,
+        open_hours: r.r_open_hours, is_open: true,
+        offer: offerForRestaurant(r.restaurant_id),
+      },
+    })),
+    page, page_size: pageSize, total,
+    total_pages: totalPages, has_next: page < totalPages,
+  };
 }
 
 // ---------------------------------------------------------------------- cart
