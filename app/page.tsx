@@ -143,7 +143,7 @@ export default function Home() {
   const [password, setPassword] = useState("demo1234");
   const [loginError, setLoginError] = useState("");
   const [messages, setMessages] = useState<Msg[]>([
-    { role: "assistant", text: "Hi, I'm Genie 🧞 Tell me a craving — dish, city (or 'near me'), budget, veg/non-veg — and I'll show a numbered list of matching dishes. Bolo '2 wala add kardo' to add one; I never add or order by myself." },
+    { role: "assistant", text: "Hi, I'm Genie 🧞 Tell me a craving — dish, city (or 'near me'), budget, veg/non-veg — and I'll show a numbered list of matching dishes. Say 'add number 2' to add one; I never add or order by myself." },
   ]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -365,12 +365,12 @@ export default function Home() {
   useEffect(() => { if (menuFor) fetchMenu(menuFor); }, [menuFor, fetchMenu]);
 
   async function addDish(dish: MenuDish | DishResult) {
-    if (!token) { setNotice("Pehle demo login karo, phir ADD dabao 🧞"); return; }
+    if (!token) { setNotice("Log in with a demo account first, then tap ADD 🧞"); return; }
     await cartAction(() => fetch("/cart/items", {
       method: "POST", headers: { ...auth(), "content-type": "application/json" },
       body: JSON.stringify({ menu_item_id: dish.id, quantity: 1 }),
     }));
-    setNotice(`✅ ${dish.name} cart me add ho gaya`);
+    setNotice(`✅ ${dish.name} added to your cart`);
   }
 
   async function applyCoupon(code: string) {
@@ -397,7 +397,7 @@ export default function Home() {
         await refreshOrder(token, data.order_id);
         await refreshCart(token, "");
         refreshPastOrders(token);
-      } else setNotice(data?.error?.message ?? "Order nahi ho paya, phir try karo.");
+      } else setNotice(data?.error?.message ?? "The order could not be placed. Please try again.");
     } finally { setBusy(false); }
   }
 
@@ -405,8 +405,8 @@ export default function Home() {
     if (!token) return;
     const res = await fetch(`/orders/${id}/reorder`, { method: "POST", headers: auth() });
     const data = await res.json().catch(() => ({}));
-    if (res.ok) { setCart(data); setNotice(`🔁 Order #${id} cart me wapas aa gaya — confirm karke order karo`); }
-    else setNotice(data?.error?.message ?? "Reorder nahi ho paya.");
+    if (res.ok) { setCart(data); setNotice(`🔁 Order #${id} is back in your cart — confirm to place it`); }
+    else setNotice(data?.error?.message ?? "The reorder could not be completed.");
   }
 
   function patchLast(fn: (m: Msg) => Msg) {
@@ -473,7 +473,7 @@ export default function Home() {
       // Stream ended with steps but no reply (slow turn cut off): never
       // leave an empty bubble — say so and invite a retry.
       if (!gotText) {
-        patchLast((m) => ({ ...m, text: m.text || "That took too long — please try again, jaise 'biryani in Delhi'." }));
+        patchLast((m) => ({ ...m, text: m.text || "That took too long — please try again, for example 'biryani in Delhi'." }));
       }
     } catch {
       patchLast((m) => ({ ...m, text: m.text || "Network hiccup — please try again." }));
@@ -484,15 +484,15 @@ export default function Home() {
     }
   }
 
-  // Starter suggestions only before the first user message; once Acha has
-  // typed his own dish they just clutter the chat. When Genie asks for the
+  // Starter suggestions only before the first user message; once the user has
+  // typed their own dish they just clutter the chat. When Genie asks for the
   // city (near-me), show city chips instead so answering is one tap.
   const visibleDishes = (!dishQuery.trim() && dishDiet === "all" && dishMaxPrice === "0")
     ? [] : dishResults;
   const started = messages.some((m) => m.role === "user");
   const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
   const awaitingCity = started && !busy &&
-    !!lastAssistant?.text.includes("kis city/area me ho");
+    !!lastAssistant?.text.includes("which city or area are you in");
   const toFreeDelivery = cart ? Math.max(0, FREE_DELIVERY_AT - cart.subtotal) : FREE_DELIVERY_AT;
 
   return (
@@ -535,7 +535,7 @@ export default function Home() {
         </div>
         <div className="how">
           <div><strong>1 · Say a craving</strong><span>Dish + city, or “near me” — Genie shows a numbered list and never adds anything by itself.</span></div>
-          <div><strong>2 · Pick by number</strong><span>“2 wala add kardo” — then adjust quantity, remove items or clear the cart from the cart panel.</span></div>
+          <div><strong>2 · Pick by number</strong><span>“Add number 2” — then adjust quantity, remove items or clear the cart from the cart panel.</span></div>
           <div><strong>3 · Confirm, then track</strong><span>The order is placed only on your confirmation, with a live placed → delivered tracker.</span></div>
           <div><strong>4 · Or use MCP</strong><span><code>POST /mcp</code> — the same tools from Claude, ChatGPT or Cursor (setup in the README).</span></div>
         </div>
@@ -561,7 +561,7 @@ export default function Home() {
             <button key={o.code} className="offer-banner"
               onClick={() => token && cart?.item_count
                 ? applyCoupon(o.code)
-                : setNotice(`🎟️ ${o.code} — cart me kuch add karo, phir ye code apply hoga`)}>
+                : setNotice(`🎟️ ${o.code} — add something to your cart first, then apply this code`)}>
               <strong>{o.title}</strong><span>{o.description}</span><span className="offer-code">{o.code}</span>
             </button>
           ))}
@@ -778,7 +778,7 @@ export default function Home() {
           )}
           <form className="composer" onSubmit={(e) => { e.preventDefault(); send(input); }}>
             <input value={input} onChange={(e) => setInput(e.target.value)}
-              placeholder="Craving? e.g. teekha shakahari khana, 400 ke andar…" aria-label="Message Genie" />
+              placeholder="Craving? e.g. spicy vegetarian food under 400…" aria-label="Message Genie" />
             <button type="submit" disabled={busy || !input.trim()} aria-label="Send">
               {busy ? "…" : "Send ➤"}
             </button>
@@ -819,7 +819,7 @@ export default function Home() {
                 <div className="empty-cart">
                   <div className="empty-emoji">🍽️</div>
                   <p><strong>Your cart is empty</strong></p>
-                  <p className="muted">Ask Genie for something tasty — dish + city bolo, list se number pick karo.</p>
+                  <p className="muted">Ask Genie for something tasty — name a dish and city, then pick a number from the list.</p>
                 </div>
               ) : (
                 <>
@@ -890,7 +890,7 @@ export default function Home() {
                   <div className="checkout-box">
                     <label>📍 Delivery address
                       <input value={address} onChange={(e) => setAddress(e.target.value)}
-                        placeholder="Ghar ka address (optional)" aria-label="Delivery address" />
+                        placeholder="Home address (optional)" aria-label="Delivery address" />
                     </label>
                     <div className="segmented" role="group" aria-label="Payment method">
                       {["UPI", "Card", "Cash"].map((m) => (
@@ -900,7 +900,7 @@ export default function Home() {
                         </button>
                       ))}
                     </div>
-                    <p className="muted">Payment {payment} se hoga delivery par — demo me koi charge nahi.</p>
+                    <p className="muted">Pay by {payment} on delivery — this demo does not charge you.</p>
                   </div>
                   <button className="primary big" disabled={busy || cartBusy}
                     onClick={() => appliedCoupon || address.trim() ? placeOrderDirect() : send("confirm")}>
@@ -939,10 +939,10 @@ export default function Home() {
                   <span className="rider-avatar">🛵</span>
                   <div>
                     <strong>{["Ramesh", "Suresh", "Amit", "Vikash"][order.order_id % 4]} · your rider</strong>
-                    <span className="muted">Order #{order.order_id} · ETA ~{order.eta_remaining_minutes} min · live tracking on hai</span>
+                    <span className="muted">Order #{order.order_id} · ETA ~{order.eta_remaining_minutes} min · live tracking is on</span>
                   </div>
                   <button className="reorder-btn"
-                    onClick={() => setNotice("📞 Rider ko demo me call nahi lagti — order status yahi live update hota hai")}>
+                    onClick={() => setNotice("📞 Rider calls are not available in this demo — your order status updates live here")}>
                     Call
                   </button>
                 </div>
@@ -993,7 +993,7 @@ export default function Home() {
               <button className="remove" onClick={() => setMenuFor(null)} aria-label="Close menu">×</button>
             </div>
             {menuFor.offer && (
-              <p className="savings">🎟️ {menuFor.offer.title} — code {menuFor.offer.code} cart me apply karo</p>
+              <p className="savings">🎟️ {menuFor.offer.title} — apply code {menuFor.offer.code} in your cart</p>
             )}
             <div className="menu-filters">
               <div className="segmented" role="group" aria-label="Menu diet filter">

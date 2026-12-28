@@ -139,7 +139,7 @@ Gates enforced in code, for both engines:
 - **List-first, never auto-add.** A craving/search returns a numbered list
   of matching dishes in the requested city. `add_to_cart` in chat only runs
   when the user's own message explicitly adds or picks a number
-  ("2 wala add kardo"). The MCP tool and REST API stay ungated — an external
+  ("add number 2"). The MCP tool and REST API stay ungated — an external
   assistant acting on its user's instruction should not be second-guessed;
   the gate is a chat-UX rule, so it lives in the chat layer.
 - **Honest closest options.** If the exact dish is absent in that city,
@@ -240,5 +240,5 @@ share tools and gates.
 No real Swiggy/Zomato APIs or scraping (fictional dataset only, per the
 brief), no payments, no multi-restaurant carts, no user registration flow
 (seeded demo users per the brief), and no admin UI. Stretch shipped after
-mandatory went green: dietary/budget-aware ordering, Hinglish chat, and
+mandatory went green: dietary/budget-aware ordering, natural-language chat, and
 reorder — all confirm-first.

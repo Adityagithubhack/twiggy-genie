@@ -10,8 +10,7 @@ before(async () => { pool = await setupDb(); });
 after(async () => { await teardownDb(pool); });
 
 // Acha's 23 Dec feedback: search must show a proper numbered list of
-// matching dishes in that city, never auto-add, and "ye number wala add
-// kardo" is what adds. "Near me" asks the location instead of silently
+// matching dishes in that city, never auto-add, and "add that number" is what adds. "Near me" asks the location instead of silently
 // using the profile city (Acha: "location bola tha puchne ko").
 
 test("add intent: only explicit add / number pick counts", () => {
@@ -23,7 +22,7 @@ test("add intent: only explicit add / number pick counts", () => {
     "chicken biryani for two in Delhi", "confirm", "show my cart", ""]) {
     assert.equal(hasAddIntent(no), false, no);
   }
-  assert.equal(parseSelection("2 wala add kardo"), 2);
+  assert.equal(parseSelection("add number 2"), 2);
   assert.equal(parseSelection("add number 3"), 3);
   assert.equal(parseSelection("pehla wala"), 1);
   assert.equal(parseSelection("track order 3"), null);
@@ -35,7 +34,7 @@ test("chat: exact dish missing in city -> honest closest list, no auto-add", asy
   const user = await makeUser(pool, { diet: "veg", allergens: ["peanut"] });
   const { reply, orderId, options } = await chat(user, "malai chaap in Delhi");
   assert.equal(orderId, null);
-  assert.match(reply, /exact nahi mila/i, "honest about the missing dish");
+  assert.match(reply, /No exact/i, "honest about the missing dish");
   assert.match(reply, /closest/i);
   assert.ok(options.length >= 4 && options.length <= 5, "numbered list");
   assert.ok(options.every((o) => o.city === "Delhi"), "closest are in Delhi");
@@ -71,17 +70,17 @@ test("chat: 'near me' asks location, never silently uses profile city", async ()
   // "malai chap near me" silently listed Bengaluru dishes.
   const user = await makeUser(pool, { diet: "veg", allergens: ["peanut"] });
   const asked = await chat(user, "malai chap near me");
-  assert.match(asked.reply, /kis city\/area me ho/i, "asks the location");
+  assert.match(asked.reply, /which city or area are you in/i, "asks the location");
   for (const city of ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"]) {
     assert.ok(asked.reply.includes(city), `offers ${city} as a choice`);
   }
   assert.equal(asked.options.length, 0, "no list before location is known");
-  assert.doesNotMatch(asked.reply, /options:|exact nahi mila/i);
+  assert.doesNotMatch(asked.reply, /options:|No exact/i);
   assert.equal((await viewCart(user)).item_count, 0, "nothing added");
 
   // Answering the city searches the pending craving there.
   const answered = await chat(user, "Delhi");
-  assert.match(answered.reply, /exact nahi mila/i, "chaap absent, honest closest");
+  assert.match(answered.reply, /No exact/i, "chaap absent, honest closest");
   assert.ok(answered.options.length >= 1);
   assert.ok(answered.options.every((o) => o.city === "Delhi"),
     "list is Delhi, not profile-city Bengaluru");
@@ -95,7 +94,7 @@ test("chat: 'near me' after answering once reuses the conversation city", async 
   assert.ok(answered.options.length >= 1);
   assert.ok(answered.options.every((o) => o.city === "Delhi"), "area maps to Delhi");
   const again = await chat(user, "dal makhani near me");
-  assert.doesNotMatch(again.reply, /kis city\/area me ho/i, "does not re-ask");
+  assert.doesNotMatch(again.reply, /which city or area are you in/i, "does not re-ask");
   assert.ok(again.options.length >= 1);
   assert.ok(again.options.every((o) => o.city === "Delhi"));
 });
@@ -104,7 +103,7 @@ test("chat: 'near me' uses a city named earlier in the conversation", async () =
   const user = await makeUser(pool, { diet: "veg", allergens: ["peanut"] });
   await chat(user, "malai chaap in Delhi");
   const { reply, options } = await chat(user, "paneer tikka near me");
-  assert.doesNotMatch(reply, /kis city\/area me ho/i, "city already established");
+  assert.doesNotMatch(reply, /which city or area are you in/i, "city already established");
   assert.ok(options.length >= 1);
   assert.ok(options.every((o) => o.city === "Delhi"));
   assert.equal((await viewCart(user)).item_count, 0, "no auto-add");

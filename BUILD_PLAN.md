@@ -45,11 +45,11 @@ with real timestamps; each day's work is understood and explainable.
       LIKE-wildcard escaping, cumulative cart cap, login caps, MCP shape
       checks, production fails closed without `AUTH_SECRET`
 - [x] Stretch (mandatory green first): budget-total-aware ordering,
-      Hinglish chat, reorder — all confirm-first
+      Natural-language chat, reorder — all confirm-first
 - [x] Lint + typecheck + build clean
 - [x] List-first chat flow (Acha's live feedback): numbered matching-dish
       list per city, honest closest list when exact dish absent, add only
-      on explicit pick ("2 wala add kardo") via code-level add gate in
+      on explicit pick ("add number 2") via code-level add gate in
       chat (MCP/REST ungated), near-me asks location instead of assuming
       profile city (answer remembered; area mapping), starter chips hide
       after first message, duplicate status steps collapsed;

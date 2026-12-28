@@ -13,7 +13,7 @@ demo logins below) · **MCP endpoint:** `POST https://twiggy-genie-omega.vercel.
 
 - ✅ Day 1 (21 Dec): scaffold, Postgres schema + dataset seed, auth, Commerce API
 - ✅ Day 2 (22 Dec): MCP server (`POST /mcp`) + Genie chat (streaming, tool calls, live cart)
-- ✅ Day 3 (23 Dec): hardening, 61 automated tests, eval (40/40 intents), injection defence, Hinglish + reorder stretch, Genie UI polish (friendly tool-activity steps, cart controls), list-first chat flow (numbered options, add only on pick, near-me)
+- ✅ Day 3 (23 Dec): hardening, 61 automated tests, eval (40/40 intents), injection defence, natural-language chat + reorder stretch, Genie UI polish (friendly tool-activity steps, cart controls), list-first chat flow (numbered options, add only on pick, near-me)
 - ✅ Day 4 (24 Dec): final README + ARCHITECTURE, judge polish (how-it-works strip, demo-account switch), full verification (tests/eval/typecheck/lint/build + live API/MCP/chat journey), submit-ready
 - ✅ Day 5 (25 Dec): submitted on Accio; mandatory AI walkthrough completed, Round 2 complete (final results 11 Jan 2027)
 - ✅ Post-submission (28 Dec): Swiggy/Zomato-style upgrade within the brief — offers/coupons, veg/non-veg/egg diet filters, cross-restaurant dish search, explore + menu modal, favourites, order history + reorder, checkout with address/payment choice, rider/ETA tracking, and a professional UI redesign (sticky topbar, Genie chat first, unified filter cards, restaurant grid); 72/72 tests
@@ -46,9 +46,9 @@ Stretch (shipped after mandatory went green):
 
 - [x] Dietary/budget-aware ordering (budget checked on the total incl.
   GST/delivery and items already in the cart)
-- [x] Hinglish chat ("teekha shakahari khana chahiye, bina peanut, 400 ke
-  andar", "2 wala add kardo", "haan, order kar do")
-- [x] Reorder ("reorder" / "wahi order phir se"), still confirm-first
+- [x] Natural-language chat ("spicy vegetarian food, no peanuts, under
+  400", "add number 2", "yes, place the order")
+- [x] Reorder ("reorder" / "repeat my last order"), still confirm-first
 - [x] Deterministic fallback engine so the demo works with no LLM key;
   40-intent eval with per-constraint checks
 - [x] Offers/coupons (GENIE50, TASTY20, FREEDEL) with server-side discount
@@ -170,7 +170,7 @@ order-status tracker. Search/craving replies are a **numbered list** of
 matching dishes in the requested city (exact dish missing → honest
 "closest options" list in that city, never a silent substitute); the chat
 **never adds to the cart by itself** — add only happens when the user picks
-a number ("2 wala add kardo") or explicitly says add, enforced by a
+a number ("add number 2") or explicitly says add, enforced by a
 code-level add gate in the chat layer (MCP/REST stay ungated). "Near me"
 never assumes the profile city: if no city/area is in the message or
 established earlier in the conversation, Genie asks which city/area the
@@ -200,7 +200,7 @@ dataset through the same bootstrap production uses. The eval pins the
 deterministic fallback engine (the Gemini engine is non-deterministic);
 both engines share the same tools and the code-level add/confirm gates.
 The eval is two-turn: the intent must return a numbered list with an empty
-cart (no auto-add), then "1 wala add kardo" fills the cart for the
+cart (no auto-add), then "add number 1" fills the cart for the
 constraint checks. Latest
 run: **72/72 tests, 40/40 intents (249 constraint checks)** — diet,
 allergens, budget on the total incl. GST/delivery, ETA limits,
@@ -214,9 +214,9 @@ capped, MCP batch/bad-argument shapes get JSON-RPC errors, and production
 fails closed if `AUTH_SECRET` is unset (no known fallback secret).
 
 Stretch shipped after mandatory went green: dietary/budget-aware ordering
-(budget checked on the total), Hinglish chat ("teekha shakahari khana
-chahiye, bina peanut, 400 ke andar", "haan, order kar do"), and reorder
-("reorder" / "wahi order phir se" rebuilds the last order, still
+(budget checked on the total), natural-language chat ("spicy vegetarian
+food, no peanuts, under 400", "yes, place the order"), and reorder
+("reorder" / "repeat my last order" rebuilds the last order, still
 confirm-first). The 28 Dec upgrade added coupon maths, diet/dish-search
 filters and order-history/reorder isolation tests (72 total).
 

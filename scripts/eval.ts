@@ -7,8 +7,7 @@
  *   npm run eval -- 6       # just intent 6 (debugging)
  *
  * Two-turn flow (23 Dec chat upgrade): turn 1 is the intent text and must
- * return a numbered list WITHOUT auto-adding; turn 2 picks "1 wala add
- * kardo" and the constraint checks run on the resulting cart. Clarifying-
+ * return a numbered list WITHOUT auto-adding; turn 2 picks "add number 1" and the constraint checks run on the resulting cart. Clarifying-
  * question intents get no pick. This verifies the same constraints through
  * the real user flow instead of the old auto-add behaviour.
  *

@@ -26,8 +26,8 @@ export async function POST(req: Request) {
     }))
     .filter((h: { text: string }) => h.text)
     .slice(-8);
-  // Last numbered list the client was shown, echoed back so "2 wala add
-  // kardo" works across serverless instances. Only ids/numbers are trusted;
+  // Last numbered list the client was shown, echoed back so "add number 2"
+  // works across serverless instances. Only ids/numbers are trusted;
   // add_to_cart re-validates the dish and price from the DB.
   const lastOptions: ChatOption[] = (Array.isArray(body.last_options) ? body.last_options : [])
     .filter((o: unknown) => o && typeof o === "object")
