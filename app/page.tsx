@@ -497,12 +497,25 @@ export default function Home() {
 
   return (
     <main className="shell">
-      <header className="hero">
+      <nav className="topbar" aria-label="Main">
+        <a className="logo" href="#top">Twiggy <span>Genie</span></a>
+        <div className="topnav">
+          <a href="#genie">Genie chat</a>
+          <a href="#offers">Offers</a>
+          <a href="#explore">Restaurants</a>
+          <a href="#dishes">Dishes</a>
+          <a className="cart-pill" href="#cart">
+            Cart{cart?.item_count ? ` · ${cart.item_count}` : ""}
+          </a>
+        </div>
+      </nav>
+
+      <header className="hero" id="top">
         <div className="hero-text">
-          <h1>Twiggy <span>Genie</span> 🧞</h1>
-          <p>Order food from any AI assistant, over MCP. Tell Genie a craving — it shows a numbered list, you pick by number (2 wala add kardo), and it orders only after you confirm.</p>
+          <h1>Order food by <span>asking</span>.</h1>
+          <p>Tell Genie a craving — it shows a numbered list, you pick by number, and it orders only after you confirm. The same tools work from any AI assistant, over MCP.</p>
           <div className="hero-chips">
-            <span>🍴 120 restaurants</span><span>🍛 3,000 dishes</span><span>🏙️ 6 cities</span><span>🔌 MCP-ready</span>
+            <span>120 restaurants</span><span>3,000 dishes</span><span>6 cities</span><span>MCP-ready</span>
           </div>
         </div>
         {userName && (
@@ -513,11 +526,19 @@ export default function Home() {
         )}
       </header>
 
-      <section className="how" aria-label="How Twiggy Genie works">
-        <div><strong>1 · Craving bolo</strong><span>Dish + city, ya “near me” — Genie numbered list dikhayega, khud kuch add nahi karega.</span></div>
-        <div><strong>2 · Number pick karo</strong><span>“2 wala add kardo” — cart panel me quantity, remove aur clear-all controls hain.</span></div>
-        <div><strong>3 · Confirm, phir track</strong><span>Order sirf tumhare confirm par; status placed → delivered live tracker me.</span></div>
-        <div><strong>🔌 MCP endpoint</strong><span><code>POST /mcp</code> — same tools, kisi bhi AI assistant se (README me setup).</span></div>
+      <section className="how-wrap" aria-label="How Twiggy Genie works">
+        <div className="section-head">
+          <div>
+            <h2>How it works</h2>
+            <p>List first, add on your word, order only after you confirm.</p>
+          </div>
+        </div>
+        <div className="how">
+          <div><strong>1 · Say a craving</strong><span>Dish + city, or “near me” — Genie shows a numbered list and never adds anything by itself.</span></div>
+          <div><strong>2 · Pick by number</strong><span>“2 wala add kardo” — then adjust quantity, remove items or clear the cart from the cart panel.</span></div>
+          <div><strong>3 · Confirm, then track</strong><span>The order is placed only on your confirmation, with a live placed → delivered tracker.</span></div>
+          <div><strong>4 · Or use MCP</strong><span><code>POST /mcp</code> — the same tools from Claude, ChatGPT or Cursor (setup in the README).</span></div>
+        </div>
       </section>
 
       {dbDown && (
@@ -528,24 +549,53 @@ export default function Home() {
       )}
 
 
-      <section className="offers-strip" aria-label="Offers for you">
-        <h2>🎟️ Offers for you</h2>
+      <section className="offers-strip" id="offers" aria-label="Offers for you">
+        <div className="section-head">
+          <div>
+            <h2>Offers for you</h2>
+            <p>Tap an offer to apply it to your cart.</p>
+          </div>
+        </div>
         <div className="offer-banner-row">
           {offers.map((o) => (
             <button key={o.code} className="offer-banner"
               onClick={() => token && cart?.item_count
                 ? applyCoupon(o.code)
                 : setNotice(`🎟️ ${o.code} — cart me kuch add karo, phir ye code apply hoga`)}>
-              <strong>{o.title}</strong><span>{o.description} · code {o.code}</span>
+              <strong>{o.title}</strong><span>{o.description}</span><span className="offer-code">{o.code}</span>
             </button>
           ))}
         </div>
       </section>
 
-      <section className="explore" aria-label="Explore restaurants">
-        <div className="explore-head">
-          <h2>🍴 Explore restaurants</h2>
-          <div className="explore-filters">
+      <section className="explore" id="explore" aria-label="Explore restaurants">
+        <div className="section-head">
+          <div>
+            <h2>Explore restaurants</h2>
+            <p>Open now across 6 cities — tap a card to see the full menu.</p>
+          </div>
+        </div>
+        <div className="filter-card">
+          <div className="search-row">
+            <input value={exploreQuery} onChange={(e) => setExploreQuery(e.target.value)}
+              placeholder="Search restaurant or cuisine…" aria-label="Search restaurants" />
+            <select value={exploreSort} onChange={(e) => setExploreSort(e.target.value)}
+              aria-label="Sort restaurants">
+              <option value="rating">Top rated</option>
+              <option value="price_low">Price: low to high</option>
+              <option value="price_high">Price: high to low</option>
+            </select>
+            <select value={minRating} onChange={(e) => setMinRating(e.target.value)} aria-label="Minimum rating">
+              <option value="0">Any rating</option><option value="4">★ 4.0+</option>
+              <option value="4.3">★ 4.3+</option><option value="4.5">★ 4.5+</option>
+            </select>
+            <select value={priceBand} onChange={(e) => setPriceBand(e.target.value)} aria-label="Price band">
+              <option value="0">Any price</option><option value="1">₹ budget</option>
+              <option value="2">₹₹ mid</option><option value="3">₹₹₹ premium</option>
+            </select>
+          </div>
+          <div className="filter-row">
+            <span className="filter-label">Diet</span>
             <div className="segmented" role="group" aria-label="Diet filter">
               {DIETS.map((d) => (
                 <button key={d.key} className={diet === d.key ? "on" : ""}
@@ -554,50 +604,41 @@ export default function Home() {
             </div>
             <button className={`chip ${showFavs ? "on" : ""}`} aria-pressed={showFavs}
               onClick={() => setShowFavs((v) => !v)}>❤️ Favourites{favs.length ? ` (${favs.length})` : ""}</button>
-            <select value={exploreSort} onChange={(e) => setExploreSort(e.target.value)}
-              aria-label="Sort restaurants">
-              <option value="rating">Top rated</option>
-              <option value="price_low">Price: low to high</option>
-              <option value="price_high">Price: high to low</option>
-            </select>
           </div>
-        </div>
-        <div className="search-row">
-          <input value={exploreQuery} onChange={(e) => setExploreQuery(e.target.value)}
-            placeholder="🔍 Search restaurant or cuisine…" aria-label="Search restaurants" />
-          <select value={minRating} onChange={(e) => setMinRating(e.target.value)} aria-label="Minimum rating">
-            <option value="0">Any rating</option><option value="4">★ 4.0+</option>
-            <option value="4.3">★ 4.3+</option><option value="4.5">★ 4.5+</option>
-          </select>
-          <select value={priceBand} onChange={(e) => setPriceBand(e.target.value)} aria-label="Price band">
-            <option value="0">Any price</option><option value="1">₹ budget</option>
-            <option value="2">₹₹ mid</option><option value="3">₹₹₹ premium</option>
-          </select>
-        </div>
-        <div className="prompts city-row" aria-label="Filter by city">
+          <div className="filter-row">
+            <span className="filter-label">City</span>
+            <div className="chip-scroll" aria-label="Filter by city">
           {["All", ...CITY_CHIPS].map((c) => (
             <button key={c} className={exploreCity === c ? "chip-on" : ""}
               onClick={() => setExploreCity(c)}>{c}</button>
           ))}
-        </div>
-        <div className="prompts city-row" aria-label="Filter by cuisine">
+            </div>
+          </div>
+          <div className="filter-row">
+            <span className="filter-label">Cuisine</span>
+            <div className="chip-scroll" aria-label="Filter by cuisine">
           {CUISINES.map((c) => (
             <button key={c} className={cuisine === c ? "chip-on" : ""}
               onClick={() => setCuisine(c)}>{CUISINE_EMOJI[c] ?? "🍽️"} {c}</button>
           ))}
+            </div>
+          </div>
         </div>
-        <div className="rest-row">
+        <div className="rest-grid">
           {(showFavs ? restaurants.filter((r) => favs.includes(r.id)) : restaurants).map((r) => (
             <div key={r.id} className="rest-card" role="button" tabIndex={0}
               onClick={() => openMenu(r)}
               onKeyDown={(e) => { if (e.key === "Enter") openMenu(r); }}>
-              <span className="rest-emoji">{CUISINE_EMOJI[r.cuisine] ?? "🍽️"}</span>
-              {r.offer && <span className="offer-ribbon">{r.offer.title} · {r.offer.code}</span>}
-              <button className={`fav-btn ${favs.includes(r.id) ? "on" : ""}`}
-                aria-label={favs.includes(r.id) ? `Remove ${r.name} from favourites` : `Save ${r.name} to favourites`}
-                onClick={(e) => { e.stopPropagation(); toggleFav(r.id); }}>
-                {favs.includes(r.id) ? "❤️" : "🤍"}
-              </button>
+              <span className="rest-band">
+                {CUISINE_EMOJI[r.cuisine] ?? "🍽️"}
+                {r.offer && <span className="offer-pill">{r.offer.title}</span>}
+                <button className={`fav-btn ${favs.includes(r.id) ? "on" : ""}`}
+                  aria-label={favs.includes(r.id) ? `Remove ${r.name} from favourites` : `Save ${r.name} to favourites`}
+                  onClick={(e) => { e.stopPropagation(); toggleFav(r.id); }}>
+                  {favs.includes(r.id) ? "❤️" : "🤍"}
+                </button>
+              </span>
+              <span className="rest-body">
               <span className="rest-name">{r.name}</span>
               <span className="rest-meta">
                 <span className="rating">★ {r.rating.toFixed(1)}</span>
@@ -613,15 +654,16 @@ export default function Home() {
                 <i className="egg" style={{ width: `${r.egg_share ?? 0}%` }} />
               </span>
               <span className="rest-meta">🟢 {r.veg_share ?? 0}% veg · 🔴 {r.nonveg_share ?? 0}% non-veg{(r.egg_share ?? 0) > 0 && <> · 🟠 {r.egg_share}% egg</>}</span>
+              </span>
             </div>
           ))}
           {exploreLoading && restaurants.length === 0 &&
             [1, 2, 3, 4].map((i) => <div key={i} className="rest-card skeleton" aria-hidden="true" />)}
           {!exploreLoading && restaurants.length === 0 &&
-            <p className="muted">Kuch nahi mila — filter thoda relax karke dekho.</p>}
+            <p className="empty-state">No restaurants match — try relaxing a filter.</p>}
           {!exploreLoading && showFavs && restaurants.length > 0 &&
             restaurants.every((r) => !favs.includes(r.id)) &&
-            <p className="muted">Is list me koi favourite nahi — card pe 🤍 dabake save karo.</p>}
+            <p className="empty-state">No favourites in this list yet — tap 🤍 on a card to save one.</p>}
         </div>
         {exploreHasNext && !showFavs && (
           <button className="load-more" disabled={exploreLoading}
@@ -631,31 +673,37 @@ export default function Home() {
         )}
       </section>
 
-      <section className="explore dish-search" aria-label="Search dishes">
-        <div className="explore-head">
-          <h2>🍛 Search dishes</h2>
-          <div className="explore-filters">
-            <div className="segmented" role="group" aria-label="Dish diet filter">
-              {DIETS.map((d) => (
-                <button key={d.key} className={dishDiet === d.key ? "on" : ""}
-                  aria-pressed={dishDiet === d.key} onClick={() => setDishDiet(d.key)}>{d.label}</button>
-              ))}
-            </div>
+      <section className="explore dish-search" id="dishes" aria-label="Search dishes">
+        <div className="section-head">
+          <div>
+            <h2>Search dishes</h2>
+            <p>One dish, every restaurant that serves it — add straight to your cart.</p>
+          </div>
+        </div>
+        <div className="filter-card">
+          <div className="search-row">
+            <input value={dishQuery} onChange={(e) => setDishQuery(e.target.value)}
+              placeholder="Biryani, dosa, pizza…" aria-label="Search dishes" />
             <select value={dishMaxPrice} onChange={(e) => setDishMaxPrice(e.target.value)}
               aria-label="Maximum dish price">
               <option value="0">Any price</option><option value="199">Under ₹199</option>
               <option value="299">Under ₹299</option><option value="499">Under ₹499</option>
             </select>
           </div>
+          <div className="filter-row">
+            <span className="filter-label">Diet</span>
+            <div className="segmented" role="group" aria-label="Dish diet filter">
+              {DIETS.map((d) => (
+                <button key={d.key} className={dishDiet === d.key ? "on" : ""}
+                  aria-pressed={dishDiet === d.key} onClick={() => setDishDiet(d.key)}>{d.label}</button>
+              ))}
+            </div>
+          </div>
         </div>
-        <div className="search-row">
-          <input value={dishQuery} onChange={(e) => setDishQuery(e.target.value)}
-            placeholder="🔍 Biryani, dosa, pizza… dish search karo" aria-label="Search dishes" />
-        </div>
-        {dishLoading && <p className="muted">Dishes dhoondh raha hu…</p>}
+        {dishLoading && <p className="muted">Searching dishes…</p>}
         {!dishLoading && (dishQuery.trim() || dishDiet !== "all" || dishMaxPrice !== "0") &&
           visibleDishes.length === 0 &&
-          <p className="muted">Ye dish nahi mili — naam ya filter badal ke dekho.</p>}
+          <p className="empty-state">No dishes found — try another name or filter.</p>}
         <div className="dish-grid">
           {visibleDishes.map((d) => (
             <div className="dish-card" key={d.id}>
@@ -684,9 +732,9 @@ export default function Home() {
       {notice && <div className="notice" role="status">{notice}</div>}
 
       <div className="grid">
-        <section className="card chat-card">
+        <section className="card chat-card" id="genie">
           <div className="card-head">
-            <h2>🧞 Genie chat</h2>
+            <h2>Genie chat</h2>
             <span className="live-dot" aria-label="live" />
           </div>
           <div className="chatlog" ref={logRef} aria-live="polite">
@@ -739,8 +787,8 @@ export default function Home() {
 
         <aside className="side">
           {!token ? (
-            <section className="card">
-              <h2>🔐 Demo login</h2>
+            <section className="card" id="cart">
+              <h2>Demo login</h2>
               <form className="login" onSubmit={login}>
                 <input value={email} onChange={(e) => setEmail(e.target.value)} aria-label="Email" />
                 <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} aria-label="Password" />
@@ -760,9 +808,9 @@ export default function Home() {
               </form>
             </section>
           ) : (
-            <section className="card cart-card">
+            <section className="card cart-card" id="cart">
               <div className="card-head">
-                <h2>🧺 Your cart{cart?.restaurant ? <span className="cart-rest"> · {cart.restaurant.name}</span> : ""}</h2>
+                <h2>Your cart{cart?.restaurant ? <span className="cart-rest"> · {cart.restaurant.name}</span> : ""}</h2>
                 {cart && cart.item_count > 0 && (
                   <button className="ghost danger" onClick={clearCart} disabled={cartBusy || busy}>Clear all</button>
                 )}
@@ -799,7 +847,7 @@ export default function Home() {
                     <div className="free-bar"><span style={{ width: `${Math.min(100, (cart.subtotal / FREE_DELIVERY_AT) * 100)}%` }} /></div>
                   </div>
                   <div className="offers">
-                    <strong>🎟️ Offers</strong>
+                    <strong>Offers</strong>
                     <div className="offer-chips">
                       {offers.map((o) => (
                         <button key={o.code}
@@ -866,7 +914,7 @@ export default function Home() {
 
           {order && (
             <section className="card order-card">
-              <h2>🛵 Order #{order.order_id} · {order.restaurant.name}</h2>
+              <h2>Order #{order.order_id} · {order.restaurant.name}</h2>
               <div className="tracker">
                 {ORDER_STEPS.map((label, idx) => (
                   <div key={label} className={`track ${idx + 1 <= order.status_step ? "on" : ""}`}>
@@ -916,7 +964,7 @@ export default function Home() {
 
           {token && pastOrders.length > 0 && (
             <section className="card past-card">
-              <h2>🧾 Past orders</h2>
+              <h2>Past orders</h2>
               {pastOrders.map((o) => (
                 <div className="past-row" key={o.order_id}>
                   <div className="past-main">
@@ -970,7 +1018,7 @@ export default function Home() {
               <input value={menuQuery} onChange={(e) => setMenuQuery(e.target.value)}
                 placeholder="Search dish…" aria-label="Search dish in menu" />
             </div>
-            <div className="prompts city-row" aria-label="Menu categories">
+            <div className="chip-scroll" aria-label="Menu categories" style={{ marginBottom: 8 }}>
               {["All", ...Array.from(new Set(menuItems.map((d) => d.category)))].map((c) => (
                 <button key={c} className={menuCategory === c ? "chip-on" : ""}
                   onClick={() => setMenuCategory(c)}>{c}</button>
@@ -1009,7 +1057,7 @@ export default function Home() {
                   )}
                 </div>
               ); })}
-              {menuItems.length === 0 && <p className="muted center">Is filter me koi dish nahi — diet/price badal ke dekho.</p>}
+              {menuItems.length === 0 && <p className="empty-state">No dishes in this filter — try another diet or price.</p>}
             </div>
           </div>
         </div>
