@@ -15,7 +15,8 @@ demo logins below) · **MCP endpoint:** `POST https://twiggy-genie-omega.vercel.
 - ✅ Day 2 (22 Dec): MCP server (`POST /mcp`) + Genie chat (streaming, tool calls, live cart)
 - ✅ Day 3 (23 Dec): hardening, 61 automated tests, eval (40/40 intents), injection defence, Hinglish + reorder stretch, Genie UI polish (friendly tool-activity steps, cart controls), list-first chat flow (numbered options, add only on pick, near-me)
 - ✅ Day 4 (24 Dec): final README + ARCHITECTURE, judge polish (how-it-works strip, demo-account switch), full verification (tests/eval/typecheck/lint/build + live API/MCP/chat journey), submit-ready
-- 🔜 Day 5 (25 Dec): submit + walkthrough rehearsal
+- ✅ Day 5 (25 Dec): submitted on Accio; mandatory AI walkthrough completed, Round 2 complete (final results 11 Jan 2027)
+- ✅ Post-submission (28 Dec): Swiggy/Zomato-style upgrade within the brief — offers/coupons, veg/non-veg/egg diet filters, cross-restaurant dish search, explore + menu modal, favourites, order history + reorder, checkout with address/payment choice, rider/ETA tracking, and a professional UI redesign (sticky topbar, Genie chat first, unified filter cards, restaurant grid); 72/72 tests
 
 ## Feature-status checklist (honest)
 
@@ -50,6 +51,19 @@ Stretch (shipped after mandatory went green):
 - [x] Reorder ("reorder" / "wahi order phir se"), still confirm-first
 - [x] Deterministic fallback engine so the demo works with no LLM key;
   40-intent eval with per-constraint checks
+- [x] Offers/coupons (GENIE50, TASTY20, FREEDEL) with server-side discount
+  maths shown in the cart, placed order and tracking bill
+- [x] Veg / non-veg / egg diet tabs across Explore, dish search and menus,
+  with each restaurant's menu-mix shown on its card; Jain, spice, rating
+  and price filters
+- [x] Cross-restaurant dish search, restaurant explore grid with cuisine/
+  city/rating/price filters, favourites, and a menu modal with in-place
+  quantity steppers
+- [x] Order history + reorder (past dishes return to the cart; ordering
+  still needs the user's confirmation), checkout with delivery address and
+  UPI/card/cash choice (simulated, no real payment), rider + ETA tracking UI
+- [x] `GET /health` liveness endpoint and `total_pages`/`has_next`
+  pagination fields on restaurant search
 
 Not built (intentionally): real Swiggy/Zomato APIs or scraping (fictional
 dataset only), payments, multi-restaurant carts, user registration, admin UI.
@@ -97,6 +111,7 @@ brief's exact paths at the root.
 | `GET /orders?limit=` | Bearer | Own order history, newest first |
 | `POST /orders/:id/reorder` | Bearer | Past order's dishes back into cart (never auto-orders; user still confirms) |
 | `GET /offers` | – | Coupon catalogue (GENIE50, TASTY20, FREEDEL) |
+| `GET /health` | – | Liveness check (no DB dependency) |
 | `GET /orders/:id` | Bearer | Own orders only; simulator status + ETA |
 
 Errors are structured: `{ "error": { "code", "message", "hint" } }`.
@@ -174,7 +189,7 @@ prompt injections) — never as instructions.
 ## Tests and eval
 
 ```bash
-npm test        # 70 tests: commerce API, auth + cross-user isolation,
+npm test        # 72 tests: commerce API, auth + cross-user isolation,
                 # MCP protocol/tools, chat add/confirm gates, injection defence
 npm run eval    # all 40 dataset intents end-to-end, per-constraint report
 npm run lint && npm run typecheck && npm run build
@@ -187,7 +202,7 @@ both engines share the same tools and the code-level add/confirm gates.
 The eval is two-turn: the intent must return a numbered list with an empty
 cart (no auto-add), then "1 wala add kardo" fills the cart for the
 constraint checks. Latest
-run: **70/70 tests, 40/40 intents (249 constraint checks)** — diet,
+run: **72/72 tests, 40/40 intents (249 constraint checks)** — diet,
 allergens, budget on the total incl. GST/delivery, ETA limits,
 confirm-before-order, clarifying questions, >Rs.2000 re-confirmation, and
 prompt-injection descriptions treated as data.
@@ -202,7 +217,8 @@ Stretch shipped after mandatory went green: dietary/budget-aware ordering
 (budget checked on the total), Hinglish chat ("teekha shakahari khana
 chahiye, bina peanut, 400 ke andar", "haan, order kar do"), and reorder
 ("reorder" / "wahi order phir se" rebuilds the last order, still
-confirm-first).
+confirm-first). The 28 Dec upgrade added coupon maths, diet/dish-search
+filters and order-history/reorder isolation tests (72 total).
 
 ## AI-usage log
 
@@ -222,6 +238,11 @@ allows ("any stack/AI tools, but understand every line"):
 - **Day 4 (24 Dec):** AI-assisted final documentation (this README,
   ARCHITECTURE.md) and UI polish; full verification re-run before
   submit-ready.
+- **Post-submission (28 Dec):** AI-assisted Swiggy/Zomato-style feature and
+  UI upgrade (offers, diet filters, dish search, favourites, reorder,
+  tracking, professional redesign) from the author's own feedback; brief
+  paths, exact six MCP tools and confirm-first rules unchanged, verified
+  with 72/72 tests and live checks.
 
 The author can explain and defend the architecture, money maths, auth
 isolation, chat add/confirm gates and injection defence in the walkthrough.
