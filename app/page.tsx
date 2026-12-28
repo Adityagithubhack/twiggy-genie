@@ -229,7 +229,7 @@ export default function Home() {
 
   // Dish search across restaurants (debounced once the user types/picks).
   useEffect(() => {
-    if (!dishQuery.trim() && dishDiet === "all" && dishMaxPrice === "0") return;
+    // Load popular dishes immediately too, so the section is never empty.
     const t = setTimeout(() => {
       setDishLoading(true);
       const qs = new URLSearchParams({ page_size: "12", sort: "rating" });

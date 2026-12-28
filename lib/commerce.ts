@@ -2,6 +2,8 @@ import { query, queryOne } from "./db";
 import { ApiError } from "./errors";
 import type { AuthUser } from "./auth";
 import { etaMinutes, statusFor } from "./orderStatus";
+import restaurantsData from "../data/restaurants.json";
+import dishesData from "../data/dishes.json";
 
 /**
  * The commerce core: ONE implementation of every operation, shared by
@@ -135,7 +137,7 @@ export interface SearchParams {
   sort?: "rating" | "price_low" | "price_high";
 }
 
-export async function searchRestaurants(p: SearchParams) {
+async function searchRestaurantsDb(p: SearchParams) {
   const page = Math.min(10_000, pageNum(p.page, 1));
   const pageSize = Math.min(50, pageNum(p.pageSize, 20));
   p = { ...p, query: clean(p.query), cuisine: clean(p.cuisine),
@@ -243,7 +245,7 @@ export async function getRestaurant(id: string): Promise<RestaurantRow> {
   return row;
 }
 
-export async function getMenu(
+async function getMenuDb(
   restaurantId: string,
   opts: { vegOnly?: boolean; vegType?: string; query?: string; category?: string;
     sort?: "rating" | "price_low" | "price_high"; maxPrice?: number;
@@ -293,7 +295,7 @@ export async function getMenu(
 /** Cross-restaurant dish search (Swiggy-style "search for a dish"):
  *  every result carries its restaurant, so ADD works straight from search.
  *  Read-only discovery; ordering still goes through cart + confirmation. */
-export async function searchDishes(p: {
+async function searchDishesDb(p: {
   query?: string; city?: string; vegType?: string; maxPrice?: number;
   minRating?: number; jainOnly?: boolean; sort?: "rating" | "price_low" | "price_high";
   page?: number; pageSize?: number;
@@ -355,6 +357,136 @@ export async function searchDishes(p: {
     page, page_size: pageSize, total,
     total_pages: totalPages, has_next: page < totalPages,
   };
+}
+
+
+// ------------------------------------------------- dataset fallback (read)
+// If Postgres is unreachable/slow (Neon cold start, pooler lock), search
+// must not come back empty: the bundled dataset is the same 120/3,000 rows
+// seeded into the DB, so read-only discovery can be served from it with
+// identical ids/shapes. Cart/orders still require the DB.
+interface SeedRestaurant { id: string; name: string; city: string; cuisine: string;
+  description?: string; lat: number; lng: number; rating: number;
+  open_hours: string; is_open: boolean; price_band: number }
+interface SeedDish { id: string; restaurant_id: string; name: string;
+  veg_type: string; jain_friendly: boolean; spice_level: number;
+  allergens?: string[]; price: number; prep_minutes: number; rating: number }
+const seedRestaurants = restaurantsData as unknown as SeedRestaurant[];
+const seedDishes = dishesData as unknown as SeedDish[];
+const seedRestaurantById = new Map(seedRestaurants.map((r) => [r.id, r]));
+const has = (v: string, q?: string) => !q || v.toLowerCase().includes(q.toLowerCase());
+function dietShares(id: string) {
+  const items = seedDishes.filter((d) => d.restaurant_id === id);
+  const t = items.length || 1;
+  const share = (k: string) => items.filter((d) => d.veg_type === k).length / t;
+  return { veg: share("veg"), nonveg: share("nonveg"), egg: share("egg") };
+}
+function seedRestaurantView(r: SeedRestaurant) {
+  const sh = dietShares(r.id);
+  return restaurantView({ ...r, description: r.description ?? "",
+    rating: String(r.rating), veg_share: sh.veg, nonveg_share: sh.nonveg,
+    egg_share: sh.egg });
+}
+function seedDishRow(d: SeedDish): MenuItemRow {
+  return { id: d.id, restaurant_id: d.restaurant_id, name: d.name,
+    category: seedRestaurantById.get(d.restaurant_id)?.cuisine ?? "Mains",
+    veg_type: d.veg_type, jain_friendly: d.jain_friendly,
+    spice_level: d.spice_level, allergens: d.allergens ?? [],
+    price_paise: Math.round(d.price * 100), prep_minutes: d.prep_minutes,
+    rating: String(d.rating), available: true };
+}
+function searchRestaurantsFallback(p: SearchParams) {
+  const page = Math.min(10_000, pageNum(p.page, 1));
+  const pageSize = Math.min(50, pageNum(p.pageSize, 20));
+  const q = clean(p.query), cuisine = clean(p.cuisine);
+  const city = clean(p.city) ?? clean(p.area);
+  const diet = p.diet ?? (p.vegFriendly ? "veg" : undefined);
+  const minShare = diet === "veg" ? 0.6 : diet === "nonveg" ? 0.25 : 0.1;
+  let rows = seedRestaurants.filter((r) =>
+    (!q || has(r.name, q) || has(r.cuisine, q) || has(r.description ?? "", q)) &&
+    has(r.cuisine, cuisine) && has(r.city, city) &&
+    (!p.openOnly || r.is_open) &&
+    (p.minRating == null || !Number.isFinite(p.minRating) || r.rating >= p.minRating) &&
+    (p.priceBand == null || !Number.isFinite(p.priceBand) ||
+      r.price_band === Math.min(4, Math.max(1, Math.floor(p.priceBand)))) &&
+    (!diet || dietShares(r.id)[diet] >= minShare));
+  rows = [...rows].sort((a, b) =>
+    Number(b.is_open) - Number(a.is_open) ||
+    (p.sort === "price_low" ? a.price_band - b.price_band
+      : p.sort === "price_high" ? b.price_band - a.price_band : 0) ||
+    b.rating - a.rating || a.id.localeCompare(b.id));
+  const total = rows.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  return { restaurants: rows.slice((page - 1) * pageSize, page * pageSize)
+      .map(seedRestaurantView),
+    page, page_size: pageSize, total, total_pages: totalPages,
+    has_next: page < totalPages };
+}
+function searchDishesFallback(p: Parameters<typeof searchDishesDb>[0] = {}) {
+  const page = Math.min(10_000, pageNum(p.page, 1));
+  const pageSize = Math.min(50, pageNum(p.pageSize, 20));
+  const q = clean(p.query), city = clean(p.city);
+  let rows = seedDishes.filter((d) => {
+    const r = seedRestaurantById.get(d.restaurant_id);
+    return r?.is_open && (!q || has(d.name, q) || has(r.cuisine, q)) &&
+      has(r.city, city) && (!p.vegType || d.veg_type === p.vegType) &&
+      (!p.jainOnly || d.jain_friendly) &&
+      (p.maxPrice == null || !(p.maxPrice > 0) || d.price <= p.maxPrice) &&
+      (p.minRating == null || !Number.isFinite(p.minRating) || d.rating >= p.minRating);
+  });
+  rows = [...rows].sort((a, b) =>
+    (p.sort === "price_low" ? a.price - b.price
+      : p.sort === "price_high" ? b.price - a.price : 0) ||
+    b.rating - a.rating || a.price - b.price || a.id.localeCompare(b.id));
+  const total = rows.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  return { dishes: rows.slice((page - 1) * pageSize, page * pageSize).map((d) => {
+      const r = seedRestaurantById.get(d.restaurant_id)!;
+      return { ...menuItemView(seedDishRow(d)), bestseller: d.rating >= 4.5,
+        restaurant: { id: r.id, name: r.name, city: r.city, cuisine: r.cuisine,
+          rating: r.rating, price_band: r.price_band, open_hours: r.open_hours,
+          is_open: true, offer: offerForRestaurant(r.id) } };
+    }),
+    page, page_size: pageSize, total, total_pages: totalPages,
+    has_next: page < totalPages };
+}
+export async function searchRestaurants(p: SearchParams) {
+  try { return await searchRestaurantsDb(p); }
+  catch { return searchRestaurantsFallback(p); }
+}
+export async function searchDishes(p: Parameters<typeof searchDishesDb>[0] = {}) {
+  if (p.vegType && !["veg", "egg", "nonveg"].includes(p.vegType)) {
+    throw new ApiError(400, "invalid_veg_type",
+      `veg_type must be veg, egg or nonveg (got "${p.vegType}").`);
+  }
+  try { return await searchDishesDb(p); }
+  catch { return searchDishesFallback(p); }
+}
+export async function getMenu(restaurantId: string,
+  opts: Parameters<typeof getMenuDb>[1] = {}) {
+  try { return await getMenuDb(restaurantId, opts); }
+  catch (err) {
+    if (err instanceof ApiError) throw err;
+    const r = seedRestaurantById.get(restaurantId);
+    if (!r) throw err;
+    let items = seedDishes.filter((d) => d.restaurant_id === restaurantId)
+      .filter((d) => (!opts.vegOnly || d.veg_type === "veg") &&
+        (!opts.vegType || d.veg_type === opts.vegType) &&
+        has(r.cuisine, clean(opts.category)) && has(d.name, clean(opts.query)) &&
+        (!opts.jainOnly || d.jain_friendly) &&
+        (opts.minRating == null || d.rating >= opts.minRating) &&
+        (opts.maxSpice == null || d.spice_level <= opts.maxSpice) &&
+        (opts.maxPrice == null || !(opts.maxPrice > 0) || d.price <= opts.maxPrice))
+      .map((d) => menuItemView(seedDishRow(d)));
+    items = [...items].sort((a, b) =>
+      (opts.sort === "price_low" ? a.price - b.price
+        : opts.sort === "price_high" ? b.price - a.price : 0) ||
+      b.rating - a.rating || a.id.localeCompare(b.id));
+    const categories: Record<string, typeof items> = {};
+    for (const item of items) (categories[item.category] ??= []).push(item);
+    return { restaurant: seedRestaurantView(r), categories, items,
+      total: items.length };
+  }
 }
 
 // ---------------------------------------------------------------------- cart

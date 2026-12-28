@@ -31,7 +31,14 @@ function getPool(): Pool {
       ssl: /localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL)
         ? undefined
         : { rejectUnauthorized: false },
-      max: 5,
+      max: 2,
+      // Serverless + Neon pooler: never hang a request forever waiting for
+      // a connection or a stuck query (that left search sections empty).
+      connectionTimeoutMillis: 6000,
+      idleTimeoutMillis: 10000,
+      query_timeout: 8000,
+      statement_timeout: 8000,
+      keepAlive: true,
     });
   }
   return pool;

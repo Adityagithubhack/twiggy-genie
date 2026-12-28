@@ -169,8 +169,14 @@ async function bootstrap(client: PoolClient): Promise<void> {
   // Postgres always takes the lock. ON CONFLICT still prevents duplicates.
   let locked = false;
   try {
-    await client.query("SELECT pg_advisory_lock(727272)");
-    locked = true;
+    // Never block forever on the advisory lock: a frozen serverless
+    // instance can hold it via the pooler and every cold start then hangs
+    // (search returned nothing). Bootstrap is idempotent (ON CONFLICT),
+    // so proceeding without the lock is safe.
+    await client.query("SET statement_timeout = '8000'");
+    const r = await client.query<{ ok: boolean }>(
+      "SELECT pg_try_advisory_lock(727272) AS ok");
+    locked = Boolean(r.rows[0]?.ok);
   } catch {
     locked = false;
   }
