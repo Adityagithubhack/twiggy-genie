@@ -146,6 +146,36 @@ const lastOptionsByUser = new Map<number, ChatOption[]>();
  * he was asking from Delhi).
  */
 const conversationCityByUser = new Map<number, string>();
+/** Last craving per user, so refinements ("cheaper", "show more",
+ *  "only veg") can re-run the same search with one change instead of
+ *  starting over. Client history covers serverless instance changes. */
+const lastCravingByUser = new Map<number, string>();
+
+export type Refinement = "more" | "cheaper" | "veg" | "nonveg" | "fastest" | "rated" | "milder" | "spicier" | "budget";
+/** Short follow-up that only makes sense against the previous search. */
+export function parseRefinement(message: string): Refinement | null {
+  const t = message.toLowerCase().trim().replace(/[.!]+$/, "");
+  if (/^(show )?(more|more options|next|next options|aur|aur dikhao)$/.test(t)) return "more";
+  if (/^(cheaper|cheaper ones|cheapest|less expensive|sasta|sasta wala)$/.test(t)) return "cheaper";
+  if (/^(only veg|veg only|vegetarian only|sirf veg)$/.test(t)) return "veg";
+  if (/^(only non[ -]?veg|non[ -]?veg only|sirf non[ -]?veg)$/.test(t)) return "nonveg";
+  if (/^(fastest|quickest|fastest ones|jaldi wala)$/.test(t)) return "fastest";
+  if (/^(best rated|top rated|highest rated)$/.test(t)) return "rated";
+  if (/^(milder|less spicy|not spicy|kam teekha)$/.test(t)) return "milder";
+  if (/^(spicier|more spicy|extra spicy|zyada teekha)$/.test(t)) return "spicier";
+  if (/^under\s*(?:rs\.?|₹)?\s*\d+$/.test(t)) return "budget";
+  return null;
+}
+function cravingFromHistory(history: { role: string; text: string }[]): string | undefined {
+  for (let i = history.length - 1; i >= 0; i--) {
+    if (history[i].role !== "user") continue;
+    const t = history[i].text;
+    if (parseRefinement(t) || isConfirmation(t) || hasAddIntent(t) ||
+        /\b(track|cart|reorder|repeat)\b/i.test(t) || isLocationAnswer(t)) continue;
+    return t;
+  }
+  return undefined;
+}
 const pendingNearMeByUser = new Map<number, string>();
 
 export const DATASET_CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"];
@@ -345,6 +375,32 @@ export async function runAgent(
     return;
   }
 
+  // Refinement follow-ups ("show more", "cheaper", "only veg") re-run the
+  // previous craving deterministically for BOTH engines, so "show more"
+  // really excludes the list already shown and never auto-adds.
+  const refinement = parseRefinement(effectiveMessage);
+  if (refinement) {
+    const prev = lastCravingByUser.get(user.id) ?? cravingFromHistory(history);
+    if (!prev) {
+      say("Search for something first — for example 'biryani in Delhi' — then I can refine it with 'cheaper', 'only veg' or 'show more'.");
+    } else if (refinement === "more") {
+      await runFallback(user, prev, lastOrderId, runTool, say, rememberOptions,
+        new Set(knownOptions.map((o) => o.menu_item_id)));
+    } else {
+      const extra = { cheaper: "cheapest first", veg: "only veg", nonveg: "only non-veg",
+        fastest: "fastest first", rated: "best rated first", milder: "mild, not spicy",
+        spicier: "extra spicy", budget: effectiveMessage }[refinement];
+      await runFallback(user, `${prev}, ${extra}`, lastOrderId, runTool, say, rememberOptions);
+    }
+    emit({ type: "engine", engine: "fallback", reason: "refinement" });
+    emit({ type: "done" });
+    return;
+  }
+
+  if (!isConfirmation(effectiveMessage) && !hasAddIntent(effectiveMessage) &&
+      !/\b(track|cart|reorder|repeat)\b/i.test(effectiveMessage)) {
+    lastCravingByUser.set(user.id, effectiveMessage);
+  }
   let fallbackReason = "no_llm_key";
   if (process.env.LLM_API_KEY) {
     try {
@@ -429,6 +485,7 @@ async function runGemini(
       : "No dish list has been shown yet in this chat.",
     "Always reply in English only, even if the user writes in another language or a mix of languages. Keep replies short and friendly. Never show dish ids/restaurant ids to the user. Copy each dish's price, veg type, spice and its restaurant's rating/city exactly from the tool result for that restaurant — never mix details across restaurants.",
     "Be decisive: one search_restaurants call, at most three get_menu calls, then present the numbered list. Do not browse many menus.",
+    "Honour search preferences exactly: veg/non-veg/egg, mild vs extra spicy, minimum rating, budget on the final total, and sorting (cheapest, best rated, fastest, best value). Tolerate spelling mistakes in dish names (e.g. 'biriyani') and search the intended dish. Tag the cheapest, top-rated and fastest line in your list when they stand out.",
   ].join("\n");
 
   const contents: unknown[] = [
@@ -584,6 +641,7 @@ async function runFallback(
   runTool: (name: string, args?: Record<string, unknown>) => Promise<Record<string, unknown>>,
   say: (text: string) => void,
   rememberOptions: (options: ChatOption[]) => void,
+  excludeIds: Set<string> = new Set(),
 ) {
   const text = message.toLowerCase();
 
@@ -656,6 +714,7 @@ async function runFallback(
   // Otherwise: treat as a craving/search. Reply is a NUMBERED list of
   // matching dishes — nothing is added until the user picks a number or
   // explicitly says add (add gate in runAgent enforces this in code).
+  lastCravingByUser.set(user.id, message);
   const cuisine = CUISINES.find((c) => text.includes(c.toLowerCase()))
     ?? (text.includes("biryani") ? "Biryani" : text.includes("dessert") ? "Desserts" : undefined);
   const nearMe = isNearMe(message);
@@ -671,9 +730,24 @@ async function runFallback(
     text.match(/budget\s*(?:rs\.?|₹)?\s*(\d+)/)?.[1]) || undefined;
   const etaLimit = Number(
     text.match(/(?:arrives?|within|in)\s+(?:in\s+)?(\d+)\s*(?:min|minutes)/)?.[1]) || undefined;
-  const vegOnly = /\b(veg|vegetarian|jain|shakahari)\b/.test(text) || user.diet === "veg" || user.diet === "jain";
+  // "non-veg" contains "veg" — strip it before the veg test, or a non-veg
+  // request silently becomes veg-only.
+  const vegOnly = /\b(veg|vegetarian|jain|shakahari)\b/.test(text.replace(/non[ -]?veg/g, " "))
+    || user.diet === "veg" || user.diet === "jain";
   const jain = text.includes("jain") || user.diet === "jain";
-  const spicy = text.includes("spicy") || /\b(teekha|tikha|mirchi)\b/.test(text);
+  const spicy = (/\b(extra spicy|very spicy|spicier)\b/.test(text) ? 4
+    : text.includes("spicy") || /\b(teekha|tikha|mirchi)\b/.test(text) ? 3 : 0);
+  const mild = /\b(mild|less spicy|not spicy|kam teekha)\b/.test(text);
+  const dietFilter = user.diet === "veg" || user.diet === "jain" ? "veg"
+    : /\bnon[ -]?veg\b/.test(text) ? "nonveg"
+    : /\bonly egg\b|\begg dishes\b/.test(text) ? "egg" : undefined;
+  const minRating = Number(
+    text.match(/(\d(?:\.\d)?)\s*\+?\s*(?:stars?|rated|rating)/)?.[1] ??
+    text.match(/rating\s*(?:above|over|at least|>=?)\s*(\d(?:\.\d)?)/)?.[1]) || undefined;
+  const sortMode = /\b(cheapest|cheaper|lowest price|budget friendly)\b/.test(text) ? "price"
+    : /\b(best rated|top rated|highest rated)\b/.test(text) ? "rating"
+    : /\b(fastest|quickest)\b/.test(text) ? "fast"
+    : /\b(best value|value for money)\b/.test(text) ? "value" : "balanced";
   const quantity = quantityFrom(text);
   const explicitAdd = hasAddIntent(message);
   const avoid = new Set<string>(user.allergens);
@@ -710,7 +784,11 @@ async function runFallback(
     (!jain || d.jain_friendly) &&
     !d.allergens.some((a) => avoid.has(a)) &&
     (!etaLimit || d.prep_minutes + travelTo(r) <= etaLimit) &&
-    (!spicy || relaxSpice || d.spice_level >= 3);
+    (!dietFilter || d.veg_type === dietFilter) &&
+    (!minRating || d.rating >= minRating) &&
+    (!mild || d.spice_level <= 2) &&
+    (!spicy || relaxSpice || mild || d.spice_level >= spicy) &&
+    !excludeIds.has(d.id);
 
   /**
    * Collect matching dishes from a restaurant pool via the real tools.
@@ -739,17 +817,19 @@ async function runFallback(
       for (const dish of menu.items as Dish[]) {
         if (!passes(dish, restaurant, relaxSpice)) continue;
         const name = dish.name.toLowerCase();
+        const nameTokens = name.split(/[^a-z]+/).filter(Boolean);
         const exact = !!dishQuery &&
-          dishQuery.split(" ").every((w) => name.split(/[^a-z]+/).includes(w));
+          dishQuery.split(" ").every((w) => nameTokens.some((tok) => tokenMatches(w, tok)));
         // Relevance: exact > synonym (chaap -> paneer tikka) > searched
         // word as a whole token > substring only ("malai" in "rasmalai"
         // is a dessert, not a closest match for malai chaap).
         let relevance = -1;
         for (const { q, score } of queries) {
           if (!q) { relevance = Math.max(relevance, score); continue; }
-          if (!name.includes(q)) continue;
+          if (!name.includes(q) &&
+              !q.split(" ").every((w) => nameTokens.some((tok) => tokenMatches(w, tok)))) continue;
           const tokenHit = q.split(" ")
-            .every((w) => name.split(/[^a-z]+/).includes(w));
+            .every((w) => nameTokens.some((tok) => tokenMatches(w, tok)));
           relevance = Math.max(relevance, tokenHit ? score : 0);
         }
         if (relevance < 0) continue;
@@ -775,11 +855,20 @@ async function runFallback(
   /** Top ~5: exact first, then dish/restaurant rating (nearest for near-me),
    *  at most 2 per restaurant, no duplicate dish names. */
   const pickTop = (cands: Candidate[]): Candidate[] => {
+    const etaOf = (c: Candidate) => c.dish.prep_minutes + travelTo(c.restaurant);
+    const valueOf = (c: Candidate) => (c.dish.rating * 100) / Math.max(c.dish.price, 1);
+    const balanced = (c: Candidate) =>
+      c.dish.rating * 2 + c.restaurant.rating - c.dish.price / 250 - etaOf(c) / 30;
+    const byMode = (a: Candidate, b: Candidate) =>
+      sortMode === "price" ? a.dish.price - b.dish.price || b.dish.rating - a.dish.rating
+      : sortMode === "rating" ? b.dish.rating - a.dish.rating || b.restaurant.rating - a.restaurant.rating
+      : sortMode === "fast" ? etaOf(a) - etaOf(b) || b.dish.rating - a.dish.rating
+      : sortMode === "value" ? valueOf(b) - valueOf(a)
+      : balanced(b) - balanced(a);
     const sorted = [...cands].sort((a, b) =>
       Number(b.exact) - Number(a.exact) || b.score - a.score ||
-      (nearTravel ? travelTo(a.restaurant) - travelTo(b.restaurant) : 0) ||
-      b.dish.rating - a.dish.rating || b.restaurant.rating - a.restaurant.rating ||
-      a.dish.price - b.dish.price);
+      (nearTravel && sortMode === "balanced" ? travelTo(a.restaurant) - travelTo(b.restaurant) : 0) ||
+      byMode(a, b));
     const out: Candidate[] = [];
     const perRest = new Map<string, number>();
     const names = new Set<string>();
@@ -800,6 +889,11 @@ async function runFallback(
     cands: Candidate[], heading: string,
   ): Promise<void> => {
     const top = pickTop(cands);
+    if (!top.length) {
+      return say(excludeIds.size
+        ? "That is everything matching that search — try 'cheaper', a different dish, or another city."
+        : "No matching dishes found. Try a different dish or city?");
+    }
     // Explicit "add X in cart" with an exact match: the user already said
     // add, so add the best exact dish directly. Closest-only matches are
     // never auto-added — the user picks from the list.
@@ -819,8 +913,16 @@ async function runFallback(
       city: c.restaurant.city, price: c.dish.price, quantity,
     }));
     rememberOptions(options);
+    const cheapest = Math.min(...top.map((c) => c.dish.price));
+    const topRated = Math.max(...top.map((c) => c.dish.rating));
+    const fastest = Math.min(...top.map((c) => c.dish.prep_minutes));
+    const badges = (c: Candidate) => [
+      top.length > 1 && c.dish.price === cheapest ? "Cheapest" : "",
+      top.length > 1 && c.dish.rating === topRated ? "Top rated" : "",
+      top.length > 1 && c.dish.prep_minutes === fastest ? "Fastest" : "",
+    ].filter(Boolean).join(" · ");
     const lines = top.map((c, i) =>
-      `${i + 1}. **${c.dish.name}** — ${c.restaurant.name} (${c.restaurant.cuisine}, ${c.restaurant.city}, rated ${c.restaurant.rating}) · Rs.${c.dish.price}${quantity > 1 ? ` x ${quantity}` : ""} · ${c.dish.veg_type} · spice ${c.dish.spice_level}/5 · ~${c.dish.prep_minutes} min${nearTravel && user.lat != null ? ` · ~${travelTo(c.restaurant)} min away` : ""}`);
+      `${i + 1}. **${c.dish.name}** — ${c.restaurant.name} (${c.restaurant.cuisine}, ${c.restaurant.city}, rated ${c.restaurant.rating}) · Rs.${c.dish.price}${quantity > 1 ? ` x ${quantity}` : ""} · est. total Rs.${totalFor(c.dish.price, c.restaurant.id)} · ${c.dish.veg_type} · spice ${c.dish.spice_level}/5 · dish rated ${c.dish.rating} · ~${c.dish.prep_minutes} min${nearTravel && user.lat != null ? ` · ~${travelTo(c.restaurant)} min away` : ""}${badges(c) ? ` · ${badges(c)}` : ""}`);
     return say(`${heading}\n${lines.join("\n")}\n` +
       `Say '**add number 2**' for the one you like — I will add it only then, never by myself.`);
   };
@@ -957,6 +1059,7 @@ const AREA_TO_CITY: Record<string, string> = {
 // Dish synonyms for honest closest-match lists when the exact dish is absent.
 const SYNONYMS: Record<string, [string, number][]> = {
   chaap: [["paneer tikka", 2], ["tikka", 2], ["kebab", 2], ["paneer", 1]],
+  chap: [["paneer tikka", 2], ["tikka", 2], ["kebab", 2], ["paneer", 1]],
   momos: [["dumpling", 2], ["dim sum", 2]],
   pasta: [["noodles", 2]],
   burger: [["sandwich", 2]],
@@ -975,6 +1078,10 @@ const STOPWORDS = new Set([
   "restaurants", "dalo", "daalo", "kardo", "wala", "wali", "pasand",
   "kya", "kuch", "accha", "sasta", "teekha", "tikha", "bina", "andar",
   "plate", "wala", "wali", "shakahari", "bhook", "lagi", "karo", "kar",
+  "cheapest", "cheaper", "cheap", "fastest", "quickest", "rated", "rating",
+  "star", "stars", "above", "least", "value", "money", "mild", "less",
+  "more", "only", "nonveg", "non", "extra", "very", "first", "lowest",
+  "highest", "top", "budget", "friendly", "sirf", "kam", "zyada",
   ...CITIES.map((c) => c.toLowerCase()),
   // Cuisine words are not dish words — except "biryani", which is both.
   ...CUISINES.flatMap((c) => c.toLowerCase().split(" ")).filter((w) => w !== "biryani"),
@@ -985,10 +1092,33 @@ const STOPWORDS = new Set([
 /** Dish-name words from the craving, e.g. "egg fried rice" -> "fried rice"
  *  when egg is the conflicting allergen (so the alternative search still
  *  finds the same style of dish, minus the allergen). */
+const SPELLING: Record<string, string> = {
+  biriyani: "biryani", biryaani: "biryani", biryanni: "biryani",
+  dosaa: "dosa", tika: "tikka", paneeer: "paneer", chiken: "chicken",
+  momoz: "momos", kebab: "kebab", kabab: "kebab", idly: "idli",
+  sambhar: "sambar", uttapam: "uttapam", paratha: "paratha",
+};
+/** Typo-tolerant token match: exact, or edit distance 1 (2 for long words). */
+export function tokenMatches(query: string, token: string): boolean {
+  if (query === token) return true;
+  const limit = query.length >= 8 ? 2 : query.length >= 5 ? 1 : 0;
+  if (!limit || Math.abs(query.length - token.length) > limit) return false;
+  let prev = Array.from({ length: token.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= query.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= token.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1,
+        prev[j - 1] + (query[i - 1] === token[j - 1] ? 0 : 1));
+    }
+    prev = cur;
+  }
+  return prev[token.length] <= limit;
+}
 function dishKeyword(text: string, conflictAllergen?: string): string | undefined {
   const conflictWords = conflictAllergen ? ALLERGEN_WORDS[conflictAllergen] : [];
   const words = text.replace(/[^a-z ]/g, " ").split(/\s+/)
-    .map((w) => (w.endsWith("s") && w.length > 4 ? w.slice(0, -1) : w)) // biryanis -> biryani, peanuts -> peanut
+    .map((w) => SPELLING[w] ?? w)
+    .map((w) => (w.endsWith("s") && w.length > 4 && !["momos"].includes(w) ? w.slice(0, -1) : w)) // biryanis -> biryani, peanuts -> peanut
     .filter((w) => w.length > 2 && !STOPWORDS.has(w) && !conflictWords.includes(w));
   return words.slice(0, 3).join(" ") || undefined;
 }
@@ -998,6 +1128,8 @@ function quantityFrom(text: string): number {
   // Ignore numbers that are a budget ("under 300") or an ETA ("30 minutes").
   const cleaned = text
     .replace(/under\s*(?:rs\.?|₹)?\s*\d+/g, " ")
+    .replace(/\d+(?:\.\d+)?\s*\+?\s*(?:stars?|rated|rating)/g, " ")
+    .replace(/rating\s*(?:above|over|at least|>=?)\s*\d+(?:\.\d+)?/g, " ")
     .replace(/\d+\s*(?:min|minutes)/g, " ");
   const n = Number(cleaned.match(/\b(\d{1,2})\b/)?.[1]);
   return n >= 1 && n <= 50 ? n : 1;

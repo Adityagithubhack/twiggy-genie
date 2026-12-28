@@ -176,7 +176,14 @@ never assumes the profile city: if no city/area is in the message or
 established earlier in the conversation, Genie asks which city/area the
 user is in (six dataset cities as quick chips; named areas like Saket map
 to their dataset city), remembers the answer, then searches there.
-Starter suggestion chips hide once the conversation starts, and duplicate
+Search understands preferences and follow-ups: typo-tolerant dish names
+("chiken biriyani"), veg/non-veg/egg, mild vs extra spicy, minimum dish
+rating, and cheapest / best-rated / fastest / best-value sorting, with
+Cheapest / Top rated / Fastest badges and an estimated total per option.
+Refinements re-run the previous craving with one change — "show more"
+(excludes the list already shown), "cheaper", "only veg", "fastest",
+"under 300" — still list-first, never auto-adding. Starter suggestion
+chips hide once the conversation starts, and duplicate
 tool-status steps are collapsed. With `LLM_API_KEY` set it uses Gemini
 function calling over the same six tools; without a key, a deterministic
 intent parser calls the same tools. Safety is enforced in code, not just in
@@ -189,7 +196,7 @@ prompt injections) — never as instructions.
 ## Tests and eval
 
 ```bash
-npm test        # 72 tests: commerce API, auth + cross-user isolation,
+npm test        # 78 tests: commerce API, auth + cross-user isolation,
                 # MCP protocol/tools, chat add/confirm gates, injection defence
 npm run eval    # all 40 dataset intents end-to-end, per-constraint report
 npm run lint && npm run typecheck && npm run build
@@ -202,7 +209,7 @@ both engines share the same tools and the code-level add/confirm gates.
 The eval is two-turn: the intent must return a numbered list with an empty
 cart (no auto-add), then "add number 1" fills the cart for the
 constraint checks. Latest
-run: **72/72 tests, 40/40 intents (249 constraint checks)** — diet,
+run: **78/78 tests, 40/40 intents (249 constraint checks)** — diet,
 allergens, budget on the total incl. GST/delivery, ETA limits,
 confirm-before-order, clarifying questions, >Rs.2000 re-confirmation, and
 prompt-injection descriptions treated as data.
@@ -218,7 +225,7 @@ Stretch shipped after mandatory went green: dietary/budget-aware ordering
 food, no peanuts, under 400", "yes, place the order"), and reorder
 ("reorder" / "repeat my last order" rebuilds the last order, still
 confirm-first). The 28 Dec upgrade added coupon maths, diet/dish-search
-filters and order-history/reorder isolation tests (72 total).
+filters, order-history/reorder isolation and advanced chat-search tests (78 total).
 
 ## AI-usage log
 
