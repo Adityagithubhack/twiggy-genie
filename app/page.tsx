@@ -117,10 +117,37 @@ function stepDone(name: string, ok: boolean, summary: string): { icon: string; l
   }
 }
 
-/** Collapse consecutive identical status steps ("Menu ready · 25 dishes"
- *  twice) into one — the agent may check several menus in a row. */
+/** Professional status: collapse the agent's many menu/search checks
+ *  into at most one line each ("Checked menus · 12 restaurants"),
+ *  never a wall of identical "Menu ready" chips. */
 function dedupeSteps(steps: Step[]): Step[] {
-  return steps.filter((s, i) => i === 0 || s.label !== steps[i - 1].label);
+  const out: Step[] = [];
+  let menus = 0;
+  let searches = 0;
+  for (const step of steps) {
+    if (step.tool === "get_menu") {
+      menus++;
+      const existing = out.find((x) => x.tool === "get_menu");
+      const label = step.state === "running"
+        ? "Checking menus…"
+        : `Checked menus · ${menus} restaurant${menus > 1 ? "s" : ""}`;
+      if (existing) { existing.label = label; existing.state = step.state; existing.icon = step.icon; }
+      else out.push({ ...step, label });
+      continue;
+    }
+    if (step.tool === "search_restaurants") {
+      searches++;
+      const existing = out.find((x) => x.tool === "search_restaurants");
+      if (existing && searches > 1) {
+        if (step.state !== "running") { existing.label = step.label; existing.state = step.state; existing.icon = step.icon; }
+        continue;
+      }
+    }
+    if (step.tool === "view_cart" && out.some((x) => x.tool === "view_cart")) continue;
+    if (out.length && out[out.length - 1].label === step.label) continue;
+    out.push({ ...step });
+  }
+  return out;
 }
 
 /** Minimal safe markdown: **bold** only, everything else is plain React text. */
@@ -169,6 +196,10 @@ export default function Home() {
   const [cartBusy, setCartBusy] = useState(false);
   const [cart, setCart] = useState<Cart | null>(null);
   const [lastOptions, setLastOptions] = useState<ChatOption[]>([]);
+  // Conversation memory (city, diet, budget, spice, allergens, qty):
+  // server computes it, client echoes it back so it is never lost
+  // between turns or serverless instances.
+  const [chatMemory, setChatMemory] = useState<Record<string, unknown>>({});
   const [order, setOrder] = useState<Order | null>(null);
   const [dbDown, setDbDown] = useState(false);
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
@@ -460,15 +491,25 @@ export default function Home() {
     }
     setBusy(true);
     setInput("");
-    const history = messages.slice(-8).map(({ role, text }) => ({ role, text }));
+    const history = messages.slice(-20).map(({ role, text }) => ({ role, text }));
     setMessages((m) => [...m, { role: "user", text: message }, { role: "assistant", text: "", steps: [] }]);
 
+    let sawEvent = false;
+    const attemptSend = async (): Promise<Response> => fetch("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ message, history, last_order_id: order?.order_id ?? null, last_options: lastOptions, conversation_memory: chatMemory }),
+    });
     try {
-      const res = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-        body: JSON.stringify({ message, history, last_order_id: order?.order_id ?? null, last_options: lastOptions }),
-      });
+      let res: Response;
+      try {
+        res = await attemptSend();
+      } catch {
+        // One quiet retry: a cold start / dropped connection must not
+        // surface as a dead "network hiccup" bubble.
+        await new Promise((r) => setTimeout(r, 600));
+        res = await attemptSend();
+      }
       const reader = res.body!.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
@@ -482,6 +523,7 @@ export default function Home() {
         for (const line of lines) {
           if (!line.trim()) continue;
           const event = JSON.parse(line);
+          sawEvent = true;
           if (event.type === "text") {
             gotText = true;
             patchLast((m) => ({ ...m, text: m.text + event.delta }));
@@ -499,6 +541,8 @@ export default function Home() {
             });
           } else if (event.type === "options") {
             setLastOptions(event.options ?? []);
+          } else if (event.type === "memory") {
+            setChatMemory(event.memory ?? {});
           } else if (event.type === "order") {
             refreshOrder(token, event.order_id);
           } else if (event.type === "error") {
@@ -510,10 +554,13 @@ export default function Home() {
       // Stream ended with steps but no reply (slow turn cut off): never
       // leave an empty bubble — say so and invite a retry.
       if (!gotText) {
-        patchLast((m) => ({ ...m, text: m.text || "That took too long — please try again, for example 'biryani in Delhi'." }));
+        patchLast((m) => ({ ...m, text: m.text || "That took longer than it should — please send it once more and I will pick it up right away." }));
       }
     } catch {
-      patchLast((m) => ({ ...m, text: m.text || "Network hiccup — please try again." }));
+      patchLast((m) => ({ ...m, text: m.text ||
+        (sawEvent
+          ? "The connection dropped mid-reply — please send that once more."
+          : "I could not reach the kitchen just now — please send that once more.") }));
     } finally {
       setBusy(false);
       refreshCart(token);
@@ -528,7 +575,7 @@ export default function Home() {
   const started = messages.some((m) => m.role === "user");
   const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
   const awaitingCity = started && !busy &&
-    !!lastAssistant?.text.includes("which city or area are you in");
+    /which city|what city|city would you like|which city or area/i.test(lastAssistant?.text ?? "");
   const toFreeDelivery = cart ? Math.max(0, FREE_DELIVERY_AT - cart.subtotal) : FREE_DELIVERY_AT;
 
   return (
@@ -789,11 +836,7 @@ export default function Home() {
               <div key={i} className={`turn ${m.role}`}>
                 {m.steps && m.steps.length > 0 && (
                   <ul className="steps-list" aria-label="What Genie is doing">
-                    {(() => { const steps = dedupeSteps(m.steps); return (steps.length > 7
-                      ? [...steps.slice(0, 3),
-                         { icon: "…", label: `${steps.length - 6} more steps`, state: "done" as const, tool: "more" },
-                         ...steps.slice(-3)]
-                      : steps); })().map((s, j) => (
+                    {dedupeSteps(m.steps).map((s, j) => (
                       <li key={j} className={`step ${s.state}`}>
                         <span className="step-icon">{s.state === "running" ? <span className="spinner" /> : s.icon}</span>
                         <span>{s.label}</span>

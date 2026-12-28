@@ -1,5 +1,5 @@
 import { getAuthUser } from "@/lib/auth";
-import { runAgent, type AgentEvent, type ChatOption } from "@/lib/agent";
+import { runAgent, sanitizeMemory, type AgentEvent, type ChatOption } from "@/lib/agent";
 import { errorBody, unauthorized } from "@/lib/errors";
 
 export const runtime = "nodejs";
@@ -25,7 +25,7 @@ export async function POST(req: Request) {
       text: String(h.text ?? "").slice(0, 2000),
     }))
     .filter((h: { text: string }) => h.text)
-    .slice(-8);
+    .slice(-20);
   // Last numbered list the client was shown, echoed back so "add number 2"
   // works across serverless instances. Only ids/numbers are trusted;
   // add_to_cart re-validates the dish and price from the DB.
@@ -59,6 +59,7 @@ export async function POST(req: Request) {
           typeof body.last_order_id === "number" ? body.last_order_id : null,
           emit,
           lastOptions,
+          sanitizeMemory(body.conversation_memory),
         );
       } catch (err) {
         const { body: errBody } = errorBody(err) as { body: { error: { message: string; hint?: string } } };

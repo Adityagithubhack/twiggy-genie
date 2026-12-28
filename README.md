@@ -16,7 +16,7 @@ demo logins below) · **MCP endpoint:** `POST https://twiggy-genie-omega.vercel.
 - ✅ Day 3 (23 Dec): hardening, 61 automated tests, eval (40/40 intents), injection defence, natural-language chat + reorder stretch, Genie UI polish (friendly tool-activity steps, cart controls), list-first chat flow (numbered options, add only on pick, near-me)
 - ✅ Day 4 (24 Dec): final README + ARCHITECTURE, judge polish (how-it-works strip, demo-account switch), full verification (tests/eval/typecheck/lint/build + live API/MCP/chat journey), submit-ready
 - ✅ Day 5 (25 Dec): submitted on Accio; mandatory AI walkthrough completed, Round 2 complete
-- ✅ Post-submission (28 Dec): full ordering upgrade within the brief — offers/coupons, veg/non-veg/egg diet filters, cross-restaurant dish search, explore + menu modal, favourites, order history + reorder, checkout with address/payment choice, rider/ETA tracking, and a professional UI redesign (sticky topbar, Genie chat first, unified filter cards, restaurant grid), plus advanced Genie chat search (typo tolerance, preference filters, sorting, follow-up refinements); 78/78 tests
+- ✅ Post-submission (28 Dec): full ordering upgrade within the brief — offers/coupons, veg/non-veg/egg diet filters, cross-restaurant dish search, explore + menu modal, favourites, order history + reorder, checkout with address/payment choice, rider/ETA tracking, and a professional UI redesign (sticky topbar, Genie chat first, unified filter cards, restaurant grid), plus advanced Genie chat search (typo tolerance, preference filters, sorting, follow-up refinements); 85/85 tests
 
 ## Feature-status checklist (honest)
 
@@ -182,7 +182,16 @@ rating, and cheapest / best-rated / fastest / best-value sorting, with
 Cheapest / Top rated / Fastest badges and an estimated total per option.
 Refinements re-run the previous craving with one change — "show more"
 (excludes the list already shown), "cheaper", "only veg", "fastest",
-"under 300" — still list-first, never auto-adding. Starter suggestion
+"under 300" — still list-first, never auto-adding. Genie remembers
+everything stated in the conversation — any city named, diet, budget,
+spice preference, allergens to avoid and quantity — and applies it to
+later searches until it is changed or cleared; corrections ("I said
+pasta", "I said in Delhi") re-run the intended search in the
+remembered city. Search and order intents run on the deterministic
+engine for accuracy and speed (exact-dish honesty, relevant
+alternatives only — a missing dish is stated plainly and never padded
+with unrelated dishes); Gemini, when configured, handles open-ended
+conversation. Starter suggestion
 chips hide once the conversation starts, and duplicate
 tool-status steps are collapsed. With `LLM_API_KEY` set it uses Gemini
 function calling over the same six tools; without a key, a deterministic
@@ -196,7 +205,7 @@ prompt injections) — never as instructions.
 ## Tests and eval
 
 ```bash
-npm test        # 78 tests: commerce API, auth + cross-user isolation,
+npm test        # 85 tests: commerce API, auth + cross-user isolation,
                 # MCP protocol/tools, chat add/confirm gates, injection defence
 npm run eval    # all 40 dataset intents end-to-end, per-constraint report
 npm run lint && npm run typecheck && npm run build
@@ -209,7 +218,7 @@ both engines share the same tools and the code-level add/confirm gates.
 The eval is two-turn: the intent must return a numbered list with an empty
 cart (no auto-add), then "add number 1" fills the cart for the
 constraint checks. Latest
-run: **78/78 tests, 40/40 intents (249 constraint checks)** — diet,
+run: **85/85 tests, 40/40 intents (249 constraint checks)** — diet,
 allergens, budget on the total incl. GST/delivery, ETA limits,
 confirm-before-order, clarifying questions, >Rs.2000 re-confirmation, and
 prompt-injection descriptions treated as data.
@@ -225,7 +234,7 @@ Stretch shipped after mandatory went green: dietary/budget-aware ordering
 food, no peanuts, under 400", "yes, place the order"), and reorder
 ("reorder" / "repeat my last order" rebuilds the last order, still
 confirm-first). The 28 Dec upgrade added coupon maths, diet/dish-search
-filters, order-history/reorder isolation and advanced chat-search tests (78 total).
+filters, order-history/reorder isolation and advanced chat-search tests (85 total).
 
 ## AI-usage log
 
@@ -250,7 +259,7 @@ allows ("any stack/AI tools, but understand every line"):
   tracking, professional redesign, advanced Genie chat search with typo
   tolerance, preference filters, sorting and follow-up refinements) from the author's own feedback; brief
   paths, exact six MCP tools and confirm-first rules unchanged, verified
-  with 78/78 tests and live checks.
+  with 85/85 tests and live checks.
 
 The author can explain and defend the architecture, money maths, auth
 isolation, chat add/confirm gates and injection defence in the walkthrough.

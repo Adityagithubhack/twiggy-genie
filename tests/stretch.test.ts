@@ -109,7 +109,7 @@ test("llm failure after read-only tools falls back instead of empty reply", asyn
   }
 });
 
-test("llm step-budget exhaustion falls back to a closest list, no auto-add", async () => {
+test("search intents are deterministic: an LLM browsing loop cannot hijack them", async () => {
   const { runAgent } = await import("../lib/agent");
   const user = await makeUser(pool);
   const realFetch = globalThis.fetch;
@@ -127,10 +127,10 @@ test("llm step-budget exhaustion falls back to a closest list, no auto-add", asy
     await runAgent(user, "chole bhature in Chennai", [], null,
       (e) => events.push(e as { type: string }));
     const reply = events.filter((e) => e.type === "text").map((e) => e.delta).join("");
-    assert.match(reply, /closest/i, "honest closest label");
     assert.match(reply, /^1\. \*\*/m, "numbered list");
     const options = events.filter((e) => e.type === "options").at(-1)?.options ?? [];
-    assert.ok(options.length > 0 && options.every((o) => o.city === "Chennai"));
+    assert.ok(options.length > 0 && options.every((o) => o.city === "Chennai"),
+      "exact dish in the requested city, no LLM city-switching");
     assert.equal((await viewCart(user)).item_count, 0, "no auto-add");
   } finally {
     globalThis.fetch = realFetch;
@@ -138,7 +138,7 @@ test("llm step-budget exhaustion falls back to a closest list, no auto-add", asy
   }
 });
 
-test("llm failure after place_order reports the placed order, not a hiccup", async () => {
+test("confirm places the order deterministically, no LLM hiccup", async () => {
   const { runAgent } = await import("../lib/agent");
   const { addToCart, dishWhere } = await import("../lib/commerce").then(async (c) => ({
     addToCart: c.addToCart,
@@ -167,7 +167,7 @@ test("llm failure after place_order reports the placed order, not a hiccup", asy
       (e) => events.push(e as { type: string }));
     const reply = events.filter((e) => e.type === "text").map((e) => e.delta).join("");
     assert.ok(events.some((e) => e.type === "order"), "order event emitted");
-    assert.match(reply, /order placed successfully/i);
+    assert.match(reply, /order placed/i);
     assert.doesNotMatch(reply, /hiccup/i);
   } finally {
     globalThis.fetch = realFetch;

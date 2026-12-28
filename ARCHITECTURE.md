@@ -225,12 +225,17 @@ share tools and gates.
   or quota, and the eval is reproducible. Cost: the fallback parser covers
   the dataset's intent shapes, not arbitrary language — Gemini handles the
   open-ended cases when a key is present.
-- **In-memory conversation hints + client echo.** Last option list and
-  conversation city are kept in process memory and also echoed by the web
-  client (`last_options`, history), because serverless instances are not
-  guaranteed to be the same process. Echoed ids are re-validated by the
-  tools; names/prices always come from the DB, so a tampered echo cannot
-  change money.
+- **Conversation memory + client echo.** Everything the user states —
+  city (any city named, correction-aware), diet, budget, spice,
+  allergens, quantity — plus the last option list is kept in process
+  memory and echoed by the web client (`conversation_memory`,
+  `last_options`, history), because serverless instances are not
+  guaranteed to be the same process. Echoed memory is re-validated
+  field by field; echoed ids are re-validated by the tools and
+  names/prices always come from the DB, so a tampered echo cannot
+  change money. Search/order intents always run deterministically
+  (relevant alternatives only, missing dishes stated plainly, no
+  unrelated padding); Gemini handles open-ended conversation.
 - **Auto-seed on first call.** Zero-step production setup. Cost: the first
   request on an empty DB pays the seed cost once, guarded by an advisory
   lock.
