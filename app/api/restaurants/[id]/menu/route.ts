@@ -13,6 +13,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       vegType: q.get("veg_type") ?? undefined,
       query: q.get("query") ?? q.get("q") ?? undefined,
       category: q.get("category") ?? undefined,
+      sort: (["rating", "price_low", "price_high"].includes(q.get("sort") ?? "")
+        ? q.get("sort") : undefined) as "rating" | "price_low" | "price_high" | undefined,
+      maxPrice: q.get("max_price") != null ? Number(q.get("max_price")) : undefined,
     });
     return Response.json(result);
   } catch (err) {

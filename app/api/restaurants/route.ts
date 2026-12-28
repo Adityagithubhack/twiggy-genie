@@ -13,6 +13,10 @@ export async function GET(req: Request) {
       city: q.get("city") ?? undefined,
       area: q.get("area") ?? undefined,
       openOnly: q.get("open_only") === "true",
+      vegFriendly: q.get("veg_friendly") === "true" || q.get("veg") === "true",
+      minRating: q.get("min_rating") != null ? Number(q.get("min_rating")) : undefined,
+      sort: (["rating", "price_low", "price_high"].includes(q.get("sort") ?? "")
+        ? q.get("sort") : undefined) as "rating" | "price_low" | "price_high" | undefined,
       page: Number(q.get("page") ?? 1),
       pageSize: Number(q.get("page_size") ?? 20),
     });

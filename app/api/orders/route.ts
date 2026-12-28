@@ -1,10 +1,22 @@
 import { getAuthUser } from "@/lib/auth";
-import { placeOrder } from "@/lib/commerce";
+import { listOrders, placeOrder } from "@/lib/commerce";
 import { jsonError, unauthorized } from "@/lib/errors";
 
 export const runtime = "nodejs";
 
-/** POST /orders { address?, lat?, lng? } — places order from current cart (bearer auth) */
+/** GET /orders — own order history, newest first (bearer auth) */
+export async function GET(req: Request) {
+  try {
+    const user = await getAuthUser(req);
+    if (!user) throw unauthorized();
+    const limit = Number(new URL(req.url).searchParams.get("limit") ?? 10);
+    return Response.json(await listOrders(user, limit));
+  } catch (err) {
+    return jsonError(err);
+  }
+}
+
+/** POST /orders { address?, lat?, lng?, coupon? } — places order from current cart (bearer auth) */
 export async function POST(req: Request) {
   try {
     const user = await getAuthUser(req);
@@ -14,6 +26,7 @@ export async function POST(req: Request) {
       address: typeof body.address === "string" ? body.address : undefined,
       lat: body.lat != null ? Number(body.lat) : undefined,
       lng: body.lng != null ? Number(body.lng) : undefined,
+      coupon: typeof body.coupon === "string" ? body.coupon : undefined,
     });
     return Response.json(order, { status: 201 });
   } catch (err) {

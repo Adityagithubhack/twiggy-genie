@@ -27,6 +27,47 @@ import { etaMinutes, statusFor } from "./orderStatus";
 
 export const rupees = (paise: number) => Math.round(paise) / 100;
 
+// ------------------------------------------------------------------- offers
+/** Coupon catalogue (Swiggy/Zomato-style offers). Pure + deterministic:
+ *  the same code always gives the same maths, server-side only. */
+export interface Coupon {
+  code: string; title: string; description: string;
+  kind: "percent" | "free_delivery";
+  percent?: number; max_discount_paise?: number; min_subtotal_paise: number;
+}
+export const COUPONS: Coupon[] = [
+  { code: "GENIE50", title: "50% OFF up to ₹100", description: "On orders above ₹299",
+    kind: "percent", percent: 50, max_discount_paise: 10000, min_subtotal_paise: 29900 },
+  { code: "TASTY20", title: "20% OFF up to ₹150", description: "On orders above ₹399",
+    kind: "percent", percent: 20, max_discount_paise: 15000, min_subtotal_paise: 39900 },
+  { code: "FREEDEL", title: "Free delivery", description: "On orders above ₹199",
+    kind: "free_delivery", min_subtotal_paise: 19900 },
+];
+export function couponByCode(code?: string): Coupon | null {
+  if (!code) return null;
+  return COUPONS.find((c) => c.code === code.trim().toUpperCase()) ?? null;
+}
+/** Discount (paise) a coupon gives on a subtotal; 0 when not eligible. */
+export function couponDiscount(code: string | undefined, subtotalPaise: number): number {
+  const c = couponByCode(code);
+  if (!c || subtotalPaise < c.min_subtotal_paise || c.kind !== "percent") return 0;
+  return Math.min(Math.round((subtotalPaise * (c.percent ?? 0)) / 100),
+    c.max_discount_paise ?? subtotalPaise);
+}
+export function listOffers() {
+  return { offers: COUPONS.map((c) => ({
+    code: c.code, title: c.title, description: c.description,
+    min_subtotal: rupees(c.min_subtotal_paise),
+    ...(c.max_discount_paise ? { max_discount: rupees(c.max_discount_paise) } : {}),
+  })) };
+}
+/** Deterministic offer badge for a restaurant card (rotates by id). */
+export function offerForRestaurant(id: string) {
+  const n = Number(id.replace(/\D/g, "")) || 0;
+  const c = COUPONS[n % COUPONS.length];
+  return { code: c.code, title: c.title };
+}
+
 /** Escape LIKE wildcards so user search text can never act as a pattern.
  *  (Postgres' default LIKE escape character is backslash.) */
 const like = (v: string) => `%${v.replace(/[\\%_]/g, "\\$&")}%`;
@@ -42,12 +83,14 @@ interface RestaurantRow {
   is_open: boolean; price_band: number;
 }
 
-export function restaurantView(r: RestaurantRow) {
+export function restaurantView(r: RestaurantRow & { veg_share?: string | number | null }) {
   return {
     id: r.id, name: r.name, city: r.city, cuisine: r.cuisine,
     description: r.description, rating: Number(r.rating),
     open_hours: r.open_hours, is_open: r.is_open, price_band: r.price_band,
     lat: r.lat, lng: r.lng,
+    offer: offerForRestaurant(r.id),
+    ...(r.veg_share != null ? { veg_share: Math.round(Number(r.veg_share) * 100) } : {}),
   };
 }
 
@@ -73,6 +116,10 @@ export function menuItemView(m: MenuItemRow) {
 export interface SearchParams {
   query?: string; cuisine?: string; city?: string; area?: string;
   openOnly?: boolean; page?: number; pageSize?: number;
+  /** Only restaurants whose menu is mostly vegetarian (>=60% veg dishes). */
+  vegFriendly?: boolean;
+  minRating?: number;
+  sort?: "rating" | "price_low" | "price_high";
 }
 
 export async function searchRestaurants(p: SearchParams) {
@@ -96,20 +143,62 @@ export async function searchRestaurants(p: SearchParams) {
   const city = p.city ?? p.area; // brief says "area" filter; dataset field is city
   if (city) add("city ILIKE ?", like(city));
   if (p.openOnly) where.push("is_open = true");
+  if (typeof p.minRating === "number" && Number.isFinite(p.minRating)) {
+    add("rating >= ?", Math.min(5, Math.max(0, p.minRating)));
+  }
+  if (p.vegFriendly) {
+    // Mostly-veg menus (>=60% veg dishes). Computed in JS from one
+    // aggregate query: HAVING/correlated subqueries are not portable
+    // to the in-memory test Postgres.
+    const agg = await query<{ restaurant_id: string; veg: string; total: string }>(
+      `SELECT restaurant_id,
+         SUM(CASE WHEN veg_type = 'veg' THEN 1 ELSE 0 END)::text AS veg,
+         COUNT(*)::text AS total
+       FROM menu_items GROUP BY restaurant_id`);
+    const ids = agg
+      .filter((a) => Number(a.total) > 0 && Number(a.veg) * 5 >= Number(a.total) * 3)
+      .map((a) => a.restaurant_id);
+    if (!ids.length) where.push("1 = 0");
+    else {
+      const marks = ids.map((id) => { params.push(id); return `$${params.length}`; });
+      where.push(`r.id IN (${marks.join(", ")})`);
+    }
+  }
 
   const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
   const totalRow = await queryOne<{ count: string }>(
-    `SELECT COUNT(*)::text AS count FROM restaurants ${whereSql}`, params);
+    `SELECT COUNT(*)::text AS count FROM restaurants r ${whereSql}`, params);
+  const orderBy = p.sort === "price_low" ? "is_open DESC, price_band ASC, rating DESC, id ASC"
+    : p.sort === "price_high" ? "is_open DESC, price_band DESC, rating DESC, id ASC"
+    : "is_open DESC, rating DESC, id ASC";
   const rows = await query<RestaurantRow>(
-    `SELECT * FROM restaurants ${whereSql}
-     ORDER BY is_open DESC, rating DESC, id ASC
+    `SELECT r.id, r.name, r.city, r.cuisine, r.description, r.lat, r.lng,
+       r.rating, r.open_hours, r.is_open, r.price_band
+     FROM restaurants r ${whereSql}
+     ORDER BY ${orderBy}
      LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
     [...params, pageSize, (page - 1) * pageSize]);
+  // Veg share for the page (one aggregate query; no correlated subquery,
+  // which the in-memory test Postgres cannot execute).
+  const vegShare = new Map<string, number>();
+  if (rows.length) {
+    const agg = await query<{ restaurant_id: string; veg: string; total: string }>(
+      `SELECT restaurant_id,
+         SUM(CASE WHEN veg_type = 'veg' THEN 1 ELSE 0 END)::text AS veg,
+         COUNT(*)::text AS total
+       FROM menu_items
+       WHERE restaurant_id IN (${rows.map((_, i) => `$${i + 1}`).join(", ")})
+       GROUP BY restaurant_id`,
+      rows.map((r) => r.id));
+    for (const a of agg) {
+      vegShare.set(a.restaurant_id, Number(a.total) ? Number(a.veg) / Number(a.total) : 0);
+    }
+  }
 
   const total = Number(totalRow?.count ?? 0);
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   return {
-    restaurants: rows.map(restaurantView),
+    restaurants: rows.map((r) => restaurantView({ ...r, veg_share: vegShare.get(r.id) ?? null })),
     page, page_size: pageSize, total,
     total_pages: totalPages, has_next: page < totalPages,
   };
@@ -126,7 +215,8 @@ export async function getRestaurant(id: string): Promise<RestaurantRow> {
 
 export async function getMenu(
   restaurantId: string,
-  opts: { vegOnly?: boolean; vegType?: string; query?: string; category?: string } = {},
+  opts: { vegOnly?: boolean; vegType?: string; query?: string; category?: string;
+    sort?: "rating" | "price_low" | "price_high"; maxPrice?: number } = {},
 ) {
   if (opts.vegType && !["veg", "egg", "nonveg"].includes(opts.vegType)) {
     throw new ApiError(400, "invalid_veg_type",
@@ -144,8 +234,15 @@ export async function getMenu(
   if (category) { params.push(like(category)); where.push(`category ILIKE $${params.length}`); }
   if (queryText) { params.push(like(queryText)); where.push(`name ILIKE $${params.length}`); }
 
+  if (typeof opts.maxPrice === "number" && Number.isFinite(opts.maxPrice) && opts.maxPrice > 0) {
+    params.push(Math.round(opts.maxPrice * 100));
+    where.push(`price_paise <= $${params.length}`);
+  }
+  const orderBy = opts.sort === "price_low" ? "price_paise ASC, rating DESC, id"
+    : opts.sort === "price_high" ? "price_paise DESC, rating DESC, id"
+    : "category, rating DESC, id";
   const rows = await query<MenuItemRow>(
-    `SELECT * FROM menu_items WHERE ${where.join(" AND ")} ORDER BY category, rating DESC, id`,
+    `SELECT * FROM menu_items WHERE ${where.join(" AND ")} ORDER BY ${orderBy}`,
     params);
   const items = rows.map(menuItemView);
   const categories: Record<string, typeof items> = {};
@@ -162,18 +259,38 @@ async function ensureCart(userId: number) {
     "SELECT id, restaurant_id FROM carts WHERE user_id = $1", [userId]);
 }
 
-export function totalsFor(lines: { price_paise: number; quantity: number }[]) {
+export function totalsFor(
+  lines: { price_paise: number; quantity: number }[],
+  couponCode?: string,
+) {
   const subtotal = lines.reduce((s, l) => s + l.price_paise * l.quantity, 0);
   const tax = Math.round(subtotal * 0.05); // 5% GST
-  const delivery = subtotal === 0 || subtotal >= 49900 ? 0 : 3000; // Rs.30, free >= Rs.499
-  const total = subtotal + tax + delivery;
+  const coupon = couponByCode(couponCode);
+  const freeDelCoupon = coupon?.kind === "free_delivery" &&
+    subtotal >= coupon.min_subtotal_paise;
+  const delivery = subtotal === 0 || subtotal >= 49900 || freeDelCoupon ? 0 : 3000;
+  const discount = couponDiscount(couponCode, subtotal);
+  const total = Math.max(0, subtotal + tax + delivery - discount);
+  const applied = subtotal > 0 && coupon != null &&
+    subtotal >= coupon.min_subtotal_paise && (discount > 0 || freeDelCoupon);
   return {
-    subtotal_paise: subtotal, tax_paise: tax, delivery_paise: delivery, total_paise: total,
-    subtotal: rupees(subtotal), tax: rupees(tax), delivery_fee: rupees(delivery), total: rupees(total),
+    subtotal_paise: subtotal, tax_paise: tax, delivery_paise: delivery,
+    discount_paise: discount, total_paise: total,
+    subtotal: rupees(subtotal), tax: rupees(tax), delivery_fee: rupees(delivery),
+    discount: rupees(discount), total: rupees(total),
+    coupon: applied && coupon
+      ? { code: coupon.code, title: coupon.title, applied: true }
+      : coupon
+        ? { code: coupon.code, title: coupon.title, applied: false,
+            reason: subtotal < coupon.min_subtotal_paise
+              ? `Add ₹${rupees(coupon.min_subtotal_paise - subtotal)} more to use ${coupon.code}`
+              : `${coupon.code} does not apply to this cart` }
+        : null,
+    savings: rupees(discount + (delivery === 0 && subtotal > 0 && subtotal < 49900 ? 3000 : 0)),
   };
 }
 
-export async function viewCart(user: AuthUser) {
+export async function viewCart(user: AuthUser, couponCode?: string) {
   const cart = await ensureCart(user.id);
   const rows = await query<MenuItemRow & { quantity: number; cart_item_id: number }>(
     `SELECT mi.*, ci.quantity, ci.id AS cart_item_id
@@ -188,7 +305,7 @@ export async function viewCart(user: AuthUser) {
       cart_item_id: r.cart_item_id, ...menuItemView(r), quantity: r.quantity,
       line_total: rupees(r.price_paise * r.quantity),
     })),
-    ...totalsFor(rows),
+    ...totalsFor(rows, couponCode),
     item_count: rows.reduce((s, r) => s + r.quantity, 0),
   };
 }
@@ -266,7 +383,7 @@ export async function removeCartItem(user: AuthUser, cartItemId: number) {
 
 export async function placeOrder(
   user: AuthUser,
-  opts: { address?: string; lat?: number; lng?: number } = {},
+  opts: { address?: string; lat?: number; lng?: number; coupon?: string } = {},
 ) {
   const { lat, lng } = opts;
   if ((lat == null) !== (lng == null) ||
@@ -275,7 +392,7 @@ export async function placeOrder(
     throw new ApiError(400, "invalid_coordinates",
       "lat/lng must be given together, lat in [-90,90] and lng in [-180,180].");
   }
-  const cart = await viewCart(user);
+  const cart = await viewCart(user, opts.coupon);
   if (cart.item_count === 0 || !cart.restaurant) {
     throw new ApiError(409, "cart_empty", "Your cart is empty, so there is nothing to order.",
       "Add items with add_to_cart first, then place the order.");
@@ -316,7 +433,8 @@ export async function placeOrder(
     status: "placed" as const,
     restaurant: cart.restaurant,
     items: cart.items,
-    subtotal: cart.subtotal, tax: cart.tax, delivery_fee: cart.delivery_fee, total: cart.total,
+    subtotal: cart.subtotal, tax: cart.tax, delivery_fee: cart.delivery_fee,
+    discount: cart.discount, coupon: cart.coupon, total: cart.total,
     eta_minutes: eta, prep_minutes: prep, travel_minutes: travel, distance_km: distanceKm,
     placed_at: order!.placed_at,
   };
@@ -356,7 +474,10 @@ export async function trackOrder(user: AuthUser, orderId: number) {
       price: rupees(i.unit_price_paise), line_total: rupees(i.unit_price_paise * i.quantity),
     })),
     subtotal: rupees(order.subtotal_paise), tax: rupees(order.tax_paise),
-    delivery_fee: rupees(order.delivery_paise), total: rupees(order.total_paise),
+    delivery_fee: rupees(order.delivery_paise),
+    discount: rupees(Math.max(0, order.subtotal_paise + order.tax_paise +
+      order.delivery_paise - order.total_paise)),
+    total: rupees(order.total_paise),
     eta_minutes: order.eta_minutes,
     eta_remaining_minutes: sim.status === "delivered"
       ? 0 : Math.max(1, Math.ceil(order.eta_minutes - elapsedMinutes)),
@@ -364,4 +485,73 @@ export async function trackOrder(user: AuthUser, orderId: number) {
     placed_at: order.placed_at,
     address: order.address,
   };
+}
+
+/** Past orders for the signed-in user (newest first) — powers order
+ *  history + one-tap reorder, like Swiggy/Zomato. Own orders only. */
+export async function listOrders(user: AuthUser, limit = 10) {
+  const lim = Math.min(50, Math.max(1, Math.floor(limit) || 10));
+  const rows = await query<{
+    id: number; restaurant_id: string; total_paise: number; placed_at: string;
+  }>(
+    `SELECT id, restaurant_id, total_paise, placed_at FROM orders
+     WHERE user_id = $1 ORDER BY id DESC LIMIT $2`,
+    [user.id, lim]);
+  const orders = [];
+  for (const r of rows) {
+    const restaurant = await getRestaurant(r.restaurant_id).catch(() => null);
+    const items = await query<{ name: string; quantity: number }>(
+      "SELECT name, quantity FROM order_items WHERE order_id = $1 ORDER BY id", [r.id]);
+    const sim = statusFor(new Date(r.placed_at));
+    orders.push({
+      order_id: r.id,
+      restaurant: restaurant ? restaurantView(restaurant) : null,
+      items_summary: items.map((i) => `${i.quantity} \u00d7 ${i.name}`).join(", "),
+      item_count: items.reduce((sum, i) => sum + i.quantity, 0),
+      total: rupees(r.total_paise),
+      status: sim.status,
+      placed_at: r.placed_at,
+    });
+  }
+  return { orders };
+}
+
+/** Reorder: put a past order's dishes back into the cart (current prices).
+ *  Validates everything first so a closed restaurant / unavailable dish
+ *  never leaves a half-filled cart. Does NOT place the order — the user
+ *  still confirms, exactly like every other flow here. */
+export async function reorder(user: AuthUser, orderId: number) {
+  if (!Number.isInteger(orderId) || orderId < 1) {
+    throw new ApiError(400, "invalid_order_id", "order_id must be a positive integer.");
+  }
+  const order = await queryOne<{ id: number; restaurant_id: string }>(
+    "SELECT id, restaurant_id FROM orders WHERE id = $1 AND user_id = $2",
+    [orderId, user.id]);
+  if (!order) {
+    throw new ApiError(404, "order_not_found", `No order ${orderId} found for your account.`);
+  }
+  const restaurant = await getRestaurant(order.restaurant_id);
+  if (!restaurant.is_open) {
+    throw new ApiError(409, "restaurant_closed",
+      `${restaurant.name} is closed right now and cannot take orders.`,
+      "Try reordering when it opens, or pick another restaurant.");
+  }
+  const items = await query<{ menu_item_id: string; name: string; quantity: number }>(
+    "SELECT menu_item_id, name, quantity FROM order_items WHERE order_id = $1 ORDER BY id",
+    [orderId]);
+  if (!items.length) {
+    throw new ApiError(409, "order_empty", "That order has no items to reorder.");
+  }
+  for (const i of items) {
+    const dish = await queryOne<MenuItemRow>(
+      "SELECT * FROM menu_items WHERE id = $1", [i.menu_item_id]);
+    if (!dish || !dish.available) {
+      throw new ApiError(409, "item_unavailable",
+        `${i.name} is currently unavailable, so the reorder was not added.`,
+        "Add the remaining dishes manually from the menu.");
+    }
+  }
+  let cart = await viewCart(user);
+  for (const i of items) cart = await addToCart(user, i.menu_item_id, i.quantity);
+  return { ...cart, reordered_from: orderId };
 }

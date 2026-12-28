@@ -12,6 +12,8 @@ const nextConfig = {
       { source: "/cart/items/:id", destination: "/api/cart/items/:id" },
       { source: "/orders", destination: "/api/orders" },
       { source: "/orders/:id", destination: "/api/orders/:id" },
+      { source: "/orders/:id/reorder", destination: "/api/orders/:id/reorder" },
+      { source: "/offers", destination: "/api/offers" },
       { source: "/auth/login", destination: "/api/auth/login" },
       // MCP server: brief wants a public remote endpoint; expose it at /mcp.
       { source: "/mcp", destination: "/api/mcp" },
