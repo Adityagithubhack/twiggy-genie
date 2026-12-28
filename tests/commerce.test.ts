@@ -100,6 +100,14 @@ test("menu errors are structured: unknown restaurant 404, bad veg_type 400", asy
   assert.equal((await bad.json()).error.code, "invalid_veg_type");
 });
 
+test("menu filters: whitespace-only query/category act as no filter", async () => {
+  const all = await (await menuReq("R001")).json();
+  const blank = await (await menuReq("R001", "?query=%20%20&category=%20")).json();
+  assert.equal(blank.total, all.total);
+  const huge = await menuReq("R001", `?query=${"x".repeat(5000)}`);
+  assert.equal(huge.status, 200);
+});
+
 // --------------------------------------------------------------------- cart
 test("cart: server-side money — client-supplied price is ignored", async () => {
   const token = await loginToken();

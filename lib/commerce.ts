@@ -137,8 +137,12 @@ export async function getMenu(
   const params: unknown[] = [restaurantId];
   if (opts.vegOnly) where.push("veg_type = 'veg'");
   if (opts.vegType) { params.push(opts.vegType); where.push(`veg_type = $${params.length}`); }
-  if (opts.category) { params.push(like(opts.category)); where.push(`category ILIKE $${params.length}`); }
-  if (opts.query) { params.push(like(opts.query)); where.push(`name ILIKE $${params.length}`); }
+  // Same trim/length cap as restaurant search: unbounded filter text
+  // should never reach SQL as a giant LIKE pattern.
+  const category = clean(opts.category);
+  const queryText = clean(opts.query);
+  if (category) { params.push(like(category)); where.push(`category ILIKE $${params.length}`); }
+  if (queryText) { params.push(like(queryText)); where.push(`name ILIKE $${params.length}`); }
 
   const rows = await query<MenuItemRow>(
     `SELECT * FROM menu_items WHERE ${where.join(" AND ")} ORDER BY category, rating DESC, id`,
