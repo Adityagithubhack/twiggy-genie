@@ -1219,7 +1219,8 @@ async function runFallback(
             return say(
               `${conflictPrefix}**${dishQuery}** is not available in ${city}, ` +
               `and I do not have a close alternative there either — I will not ` +
-              `show you unrelated dishes. Try noodles, biryani, dosa or paneer ` +
+              `show you unrelated dishes. Try ${["noodles", "biryani", "dosa", "paneer"]
+                .filter((d) => !dishQuery.includes(d)).join(", ")} ` +
               `in ${city}, or name another city and I will check there.`);
           }
         }
@@ -1291,6 +1292,7 @@ const SYNONYMS: Record<string, [string, number][]> = {
   "ice": [["brownie", 1], ["rasmalai", 1], ["fruit custard", 1]],
   sweet: [["gulab jamun", 2], ["rasmalai", 2], ["brownie", 1]],
   chole: [["dal makhani", 2], ["paneer", 1]],
+  biryani: [["fried rice", 2], ["lemon rice", 1]],
   rajma: [["dal makhani", 2]],
   samosa: [["vada pav", 2], ["pav bhaji", 1], ["bhel puri", 1]],
   uttapam: [["dosa", 2]],
