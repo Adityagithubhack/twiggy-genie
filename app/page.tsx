@@ -136,6 +136,25 @@ function renderText(text: string) {
   ));
 }
 
+/** GET JSON with a hard timeout and one retry — a slow cold start must
+ *  never leave Explore/Search spinning or silently empty. */
+async function fetchJson(url: string): Promise<Record<string, unknown>> {
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9000);
+    try {
+      const res = await fetch(url, { signal: controller.signal });
+      if (!res.ok) throw new Error(`Request failed (${res.status})`);
+      return await res.json();
+    } catch (err) {
+      lastError = err;
+      if (attempt === 0) await new Promise((r) => setTimeout(r, 450));
+    } finally { clearTimeout(timer); }
+  }
+  throw lastError instanceof Error ? lastError : new Error("Network error");
+}
+
 export default function Home() {
   const [token, setToken] = useState<string | null>(null);
   const [userName, setUserName] = useState("");
@@ -164,8 +183,10 @@ export default function Home() {
   const [exploreLoading, setExploreLoading] = useState(true);
   const [favs, setFavs] = useState<string[]>([]);
   const [showFavs, setShowFavs] = useState(false);
-  const [dishQuery, setDishQuery] = useState("");
-  const [dishDiet, setDishDiet] = useState<Diet>("all");
+  const [exploreTab, setExploreTab] = useState<"restaurants" | "dishes">("restaurants");
+  const [exploreError, setExploreError] = useState("");
+  const [dishError, setDishError] = useState("");
+  const [retryNonce, setRetryNonce] = useState(0);
   const [dishMaxPrice, setDishMaxPrice] = useState("0");
   const [dishResults, setDishResults] = useState<DishResult[]>([]);
   const [dishLoading, setDishLoading] = useState(false);
@@ -189,6 +210,13 @@ export default function Home() {
 
   useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: "smooth" }); }, [messages]);
 
+  // Toasts always clear themselves (and can be tapped away) — never stuck.
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(""), 3600);
+    return () => clearTimeout(t);
+  }, [notice]);
+
   const refreshCart = useCallback(async (tok: string, code = appliedCoupon) => {
     const qs = code ? `?coupon=${encodeURIComponent(code)}` : "";
     const res = await fetch(`/cart${qs}`, { headers: { authorization: `Bearer ${tok}` } });
@@ -206,7 +234,8 @@ export default function Home() {
   const exploreKey = [exploreCity, diet, exploreSort, exploreQuery, cuisine, minRating, priceBand].join("|");
   const explorePage = pageState.key === exploreKey ? pageState.page : 1;
   useEffect(() => {
-    const t = setTimeout(() => {
+    let cancelled = false;
+    const t = setTimeout(async () => {
       setExploreLoading(true);
       const qs = new URLSearchParams({ open_only: "true", page_size: "12",
         sort: exploreSort, page: String(explorePage) });
@@ -216,33 +245,41 @@ export default function Home() {
       if (cuisine !== "All") qs.set("cuisine", cuisine);
       if (minRating !== "0") qs.set("min_rating", minRating);
       if (priceBand !== "0") qs.set("price_band", priceBand);
-      fetch(`/restaurants?${qs}`).then((r) => r.ok ? r.json() : null)
-        .then((d) => { if (d) {
-          setRestaurants((prev) => explorePage === 1 ? (d.restaurants ?? [])
-            : [...prev, ...(d.restaurants ?? [])]);
-          setExploreHasNext(!!d.has_next);
-        } })
-        .catch(() => {}).finally(() => setExploreLoading(false));
+      try {
+        const d = await fetchJson(`/restaurants?${qs}`);
+        if (cancelled) return;
+        const list = (d.restaurants ?? []) as Restaurant[];
+        setRestaurants((prev) => explorePage === 1 ? list : [...prev, ...list]);
+        setExploreHasNext(!!d.has_next);
+        setExploreError("");
+      } catch {
+        if (!cancelled) setExploreError("Restaurants could not load. Check your connection and try again.");
+      } finally { if (!cancelled) setExploreLoading(false); }
     }, exploreQuery ? 350 : 0);
-    return () => clearTimeout(t);
-  }, [exploreCity, diet, exploreSort, exploreQuery, cuisine, minRating, priceBand, explorePage]);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [exploreCity, diet, exploreSort, exploreQuery, cuisine, minRating, priceBand, explorePage, retryNonce]);
 
-  // Dish search across restaurants (debounced once the user types/picks).
+  // Dish search shares the same search box, city and diet as restaurants.
   useEffect(() => {
-    // Load popular dishes immediately too, so the section is never empty.
-    const t = setTimeout(() => {
+    let cancelled = false;
+    const t = setTimeout(async () => {
       setDishLoading(true);
       const qs = new URLSearchParams({ page_size: "12", sort: "rating" });
-      if (dishQuery.trim()) qs.set("query", dishQuery.trim());
-      if (dishDiet !== "all") qs.set("veg_type", dishDiet);
+      if (exploreQuery.trim()) qs.set("query", exploreQuery.trim());
+      if (diet !== "all") qs.set("veg_type", diet);
       if (dishMaxPrice !== "0") qs.set("max_price", dishMaxPrice);
       if (exploreCity !== "All") qs.set("city", exploreCity);
-      fetch(`/dishes?${qs}`).then((r) => r.ok ? r.json() : null)
-        .then((d) => { if (d) setDishResults(d.dishes ?? []); })
-        .catch(() => {}).finally(() => setDishLoading(false));
+      try {
+        const d = await fetchJson(`/dishes?${qs}`);
+        if (cancelled) return;
+        setDishResults((d.dishes ?? []) as DishResult[]);
+        setDishError("");
+      } catch {
+        if (!cancelled) setDishError("Dishes could not load. Check your connection and try again.");
+      } finally { if (!cancelled) setDishLoading(false); }
     }, 350);
-    return () => clearTimeout(t);
-  }, [dishQuery, dishDiet, dishMaxPrice, exploreCity]);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [exploreQuery, diet, dishMaxPrice, exploreCity, retryNonce]);
 
   useEffect(() => {
     // One-time hydration from localStorage (unavailable during SSR).
@@ -487,8 +524,7 @@ export default function Home() {
   // Starter suggestions only before the first user message; once the user has
   // typed their own dish they just clutter the chat. When Genie asks for the
   // city (near-me), show city chips instead so answering is one tap.
-  const visibleDishes = (!dishQuery.trim() && dishDiet === "all" && dishMaxPrice === "0")
-    ? [] : dishResults;
+  const visibleDishes = dishResults;
   const started = messages.some((m) => m.role === "user");
   const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
   const awaitingCity = started && !busy &&
@@ -502,8 +538,7 @@ export default function Home() {
         <div className="topnav">
           <a href="#genie">Genie chat</a>
           <a href="#offers">Offers</a>
-          <a href="#explore">Restaurants</a>
-          <a href="#dishes">Dishes</a>
+          <a href="#explore">Explore</a>
           <a className="cart-pill" href="#cart">
             Cart{cart?.item_count ? ` · ${cart.item_count}` : ""}
           </a>
@@ -568,17 +603,27 @@ export default function Home() {
         </div>
       </section>
 
-      <section className="explore" id="explore" aria-label="Explore restaurants">
+      <section className="explore" id="explore" aria-label="Explore food">
         <div className="section-head">
           <div>
-            <h2>Explore restaurants</h2>
-            <p>Open now across 6 cities — tap a card to see the full menu.</p>
+            <h2>Explore food</h2>
+            <p>One search for restaurants and dishes — same city and diet filters for both.</p>
+          </div>
+          <div className="segmented explore-tabs" role="tablist" aria-label="Explore view">
+            <button role="tab" aria-selected={exploreTab === "restaurants"}
+              className={exploreTab === "restaurants" ? "on" : ""}
+              onClick={() => setExploreTab("restaurants")}>Restaurants</button>
+            <button role="tab" aria-selected={exploreTab === "dishes"}
+              className={exploreTab === "dishes" ? "on" : ""}
+              onClick={() => setExploreTab("dishes")}>Dishes</button>
           </div>
         </div>
         <div className="filter-card">
           <div className="search-row">
             <input value={exploreQuery} onChange={(e) => setExploreQuery(e.target.value)}
-              placeholder="Search restaurant or cuisine…" aria-label="Search restaurants" />
+              placeholder={exploreTab === "restaurants" ? "Search restaurant, cuisine or dish…" : "Search biryani, dosa, chicken…"}
+              aria-label={exploreTab === "restaurants" ? "Search restaurants" : "Search dishes"} />
+            {exploreTab === "restaurants" ? (<>
             <select value={exploreSort} onChange={(e) => setExploreSort(e.target.value)}
               aria-label="Sort restaurants">
               <option value="rating">Top rated</option>
@@ -593,6 +638,13 @@ export default function Home() {
               <option value="0">Any price</option><option value="1">₹ budget</option>
               <option value="2">₹₹ mid</option><option value="3">₹₹₹ premium</option>
             </select>
+            </>) : (
+            <select value={dishMaxPrice} onChange={(e) => setDishMaxPrice(e.target.value)}
+              aria-label="Maximum dish price">
+              <option value="0">Any price</option><option value="199">Under ₹199</option>
+              <option value="299">Under ₹299</option><option value="499">Under ₹499</option>
+            </select>
+            )}
           </div>
           <div className="filter-row">
             <span className="filter-label">Diet</span>
@@ -602,28 +654,39 @@ export default function Home() {
                   aria-pressed={diet === d.key} onClick={() => setDiet(d.key)}>{d.label}</button>
               ))}
             </div>
+            {exploreTab === "restaurants" && (
             <button className={`chip ${showFavs ? "on" : ""}`} aria-pressed={showFavs}
               onClick={() => setShowFavs((v) => !v)}>❤️ Favourites{favs.length ? ` (${favs.length})` : ""}</button>
+            )}
           </div>
           <div className="filter-row">
             <span className="filter-label">City</span>
             <div className="chip-scroll" aria-label="Filter by city">
-          {["All", ...CITY_CHIPS].map((c) => (
-            <button key={c} className={exploreCity === c ? "chip-on" : ""}
-              onClick={() => setExploreCity(c)}>{c}</button>
-          ))}
+              {["All", ...CITY_CHIPS].map((c) => (
+                <button key={c} className={exploreCity === c ? "chip-on" : ""}
+                  onClick={() => setExploreCity(c)}>{c}</button>
+              ))}
             </div>
           </div>
+          {exploreTab === "restaurants" && (
           <div className="filter-row">
             <span className="filter-label">Cuisine</span>
             <div className="chip-scroll" aria-label="Filter by cuisine">
-          {CUISINES.map((c) => (
-            <button key={c} className={cuisine === c ? "chip-on" : ""}
-              onClick={() => setCuisine(c)}>{CUISINE_EMOJI[c] ?? "🍽️"} {c}</button>
-          ))}
+              {CUISINES.map((c) => (
+                <button key={c} className={cuisine === c ? "chip-on" : ""}
+                  onClick={() => setCuisine(c)}>{CUISINE_EMOJI[c] ?? "🍽️"} {c}</button>
+              ))}
             </div>
           </div>
+          )}
         </div>
+
+        {exploreTab === "restaurants" ? (<>
+        {exploreError && (
+          <div className="load-error" role="alert"><span>{exploreError}</span>
+            <button onClick={() => setRetryNonce((n) => n + 1)}>Retry</button></div>
+        )}
+        {exploreLoading && restaurants.length > 0 && <p className="muted loading-line">Updating restaurants…</p>}
         <div className="rest-grid">
           {(showFavs ? restaurants.filter((r) => favs.includes(r.id)) : restaurants).map((r) => (
             <div key={r.id} className="rest-card" role="button" tabIndex={0}
@@ -659,7 +722,7 @@ export default function Home() {
           ))}
           {exploreLoading && restaurants.length === 0 &&
             [1, 2, 3, 4].map((i) => <div key={i} className="rest-card skeleton" aria-hidden="true" />)}
-          {!exploreLoading && restaurants.length === 0 &&
+          {!exploreLoading && !exploreError && restaurants.length === 0 &&
             <p className="empty-state">No restaurants match — try relaxing a filter.</p>}
           {!exploreLoading && showFavs && restaurants.length > 0 &&
             restaurants.every((r) => !favs.includes(r.id)) &&
@@ -671,38 +734,18 @@ export default function Home() {
             {exploreLoading ? "Loading…" : "Load more restaurants ↓"}
           </button>
         )}
-      </section>
-
-      <section className="explore dish-search" id="dishes" aria-label="Search dishes">
-        <div className="section-head">
-          <div>
-            <h2>Search dishes</h2>
-            <p>One dish, every restaurant that serves it — add straight to your cart.</p>
+        </>) : (<>
+        {dishError && (
+          <div className="load-error" role="alert"><span>{dishError}</span>
+            <button onClick={() => setRetryNonce((n) => n + 1)}>Retry</button></div>
+        )}
+        {dishLoading && visibleDishes.length > 0 && <p className="muted loading-line">Updating dishes…</p>}
+        {dishLoading && visibleDishes.length === 0 && (
+          <div className="dish-grid" aria-label="Loading dishes">
+            {[1, 2, 3, 4].map((i) => <div key={i} className="dish-card skeleton" aria-hidden="true" />)}
           </div>
-        </div>
-        <div className="filter-card">
-          <div className="search-row">
-            <input value={dishQuery} onChange={(e) => setDishQuery(e.target.value)}
-              placeholder="Biryani, dosa, chicken…" aria-label="Search dishes" />
-            <select value={dishMaxPrice} onChange={(e) => setDishMaxPrice(e.target.value)}
-              aria-label="Maximum dish price">
-              <option value="0">Any price</option><option value="199">Under ₹199</option>
-              <option value="299">Under ₹299</option><option value="499">Under ₹499</option>
-            </select>
-          </div>
-          <div className="filter-row">
-            <span className="filter-label">Diet</span>
-            <div className="segmented" role="group" aria-label="Dish diet filter">
-              {DIETS.map((d) => (
-                <button key={d.key} className={dishDiet === d.key ? "on" : ""}
-                  aria-pressed={dishDiet === d.key} onClick={() => setDishDiet(d.key)}>{d.label}</button>
-              ))}
-            </div>
-          </div>
-        </div>
-        {dishLoading && <p className="muted">Searching dishes…</p>}
-        {!dishLoading && (dishQuery.trim() || dishDiet !== "all" || dishMaxPrice !== "0") &&
-          visibleDishes.length === 0 &&
+        )}
+        {!dishLoading && !dishError && visibleDishes.length === 0 &&
           <p className="empty-state">No dishes found — try another name or filter.</p>}
         <div className="dish-grid">
           {visibleDishes.map((d) => (
@@ -727,9 +770,13 @@ export default function Home() {
             </div>
           ))}
         </div>
+        </>)}
       </section>
 
-      {notice && <div className="notice" role="status">{notice}</div>}
+      {notice && (<div className="notice" role="status" onClick={() => setNotice("")}>
+        <span>{notice}</span>
+        <button className="notice-close" aria-label="Dismiss" onClick={() => setNotice("")}>×</button>
+      </div>)}
 
       <div className="grid">
         <section className="card chat-card" id="genie">
