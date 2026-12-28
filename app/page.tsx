@@ -683,7 +683,7 @@ export default function Home() {
         <div className="filter-card">
           <div className="search-row">
             <input value={dishQuery} onChange={(e) => setDishQuery(e.target.value)}
-              placeholder="Biryani, dosa, pizza…" aria-label="Search dishes" />
+              placeholder="Biryani, dosa, chicken…" aria-label="Search dishes" />
             <select value={dishMaxPrice} onChange={(e) => setDishMaxPrice(e.target.value)}
               aria-label="Maximum dish price">
               <option value="0">Any price</option><option value="199">Under ₹199</option>

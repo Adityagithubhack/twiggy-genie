@@ -152,7 +152,16 @@ async function searchRestaurantsDb(p: SearchParams) {
     const v = like(p.query);
     params.push(v, v, v);
     const n = params.length;
-    where.push(`(name ILIKE $${n - 2} OR cuisine ILIKE $${n - 1} OR description ILIKE $${n})`);
+    // Also match restaurants serving a dish with this name, so typing a
+    // dish ("biryani", "dosa") in restaurant search is never empty.
+    const dishHits = await query<{ restaurant_id: string }>(
+      "SELECT DISTINCT restaurant_id FROM menu_items WHERE name ILIKE $1", [v]);
+    let clause = `(name ILIKE $${n - 2} OR cuisine ILIKE $${n - 1} OR description ILIKE $${n}`;
+    if (dishHits.length) {
+      const marks = dishHits.map((h) => { params.push(h.restaurant_id); return `$${params.length}`; });
+      clause += ` OR r.id IN (${marks.join(", ")})`;
+    }
+    where.push(clause + ")");
   }
   if (p.cuisine) add("cuisine ILIKE ?", like(p.cuisine));
   const city = p.city ?? p.area; // brief says "area" filter; dataset field is city
@@ -402,8 +411,11 @@ function searchRestaurantsFallback(p: SearchParams) {
   const city = clean(p.city) ?? clean(p.area);
   const diet = p.diet ?? (p.vegFriendly ? "veg" : undefined);
   const minShare = diet === "veg" ? 0.6 : diet === "nonveg" ? 0.25 : 0.1;
+  const dishHitIds = new Set(q ? seedDishes
+    .filter((d) => has(d.name, q)).map((d) => d.restaurant_id) : []);
   let rows = seedRestaurants.filter((r) =>
-    (!q || has(r.name, q) || has(r.cuisine, q) || has(r.description ?? "", q)) &&
+    (!q || has(r.name, q) || has(r.cuisine, q) || has(r.description ?? "", q) ||
+      dishHitIds.has(r.id)) &&
     has(r.cuisine, cuisine) && has(r.city, city) &&
     (!p.openOnly || r.is_open) &&
     (p.minRating == null || !Number.isFinite(p.minRating) || r.rating >= p.minRating) &&
