@@ -7,7 +7,12 @@ export const runtime = "nodejs";
  */
 export async function GET() {
   return Response.json(
-    { status: "ok", service: "twiggy-genie", time: new Date().toISOString() },
+    {
+      status: "ok",
+      service: "twiggy-genie",
+      time: new Date().toISOString(),
+      uptime_seconds: Math.floor(process.uptime()),
+    },
     { headers: { "Cache-Control": "no-store" } },
   );
 }

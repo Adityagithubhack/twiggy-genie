@@ -10,4 +10,5 @@ test("GET /health: ok, no-store, and needs no database", async () => {
   assert.equal(body.status, "ok");
   assert.equal(body.service, "twiggy-genie");
   assert.ok(!Number.isNaN(Date.parse(body.time)));
+  assert.ok(Number.isInteger(body.uptime_seconds) && body.uptime_seconds >= 0);
 });
