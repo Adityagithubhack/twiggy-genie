@@ -14,6 +14,12 @@ after(async () => { await teardownDb(pool); });
 test("offers catalogue + coupon maths (caps, minimums, free delivery)", () => {
   const codes = listOffers().offers.map((o) => o.code);
   assert.deepEqual(codes, ["GENIE50", "TASTY20", "FREEDEL"]);
+  // API consumers can render offer badges without parsing the title text.
+  const [genie, , freeDelOffer] = listOffers().offers;
+  assert.equal(genie.kind, "percent");
+  assert.equal(genie.percent, 50);
+  assert.equal(freeDelOffer.kind, "free_delivery");
+  assert.equal("percent" in freeDelOffer, false);
   assert.equal(couponDiscount("GENIE50", 40000), 10000); // 50% capped at Rs.100
   assert.equal(couponDiscount("genie50", 29900), 10000); // case-insensitive, at min
   assert.equal(couponDiscount("GENIE50", 29899), 0); // below minimum

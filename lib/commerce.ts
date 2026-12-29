@@ -30,7 +30,7 @@ import dishesData from "../data/dishes.json";
 export const rupees = (paise: number) => Math.round(paise) / 100;
 
 // ------------------------------------------------------------------- offers
-/** Coupon catalogue (Swiggy/Zomato-style offers). Pure + deterministic:
+/** Coupon catalogue for the offers section. Pure + deterministic:
  *  the same code always gives the same maths, server-side only. */
 export interface Coupon {
   code: string; title: string; description: string;
@@ -59,6 +59,8 @@ export function couponDiscount(code: string | undefined, subtotalPaise: number):
 export function listOffers() {
   return { offers: COUPONS.map((c) => ({
     code: c.code, title: c.title, description: c.description,
+    kind: c.kind,
+    ...(c.percent ? { percent: c.percent } : {}),
     min_subtotal: rupees(c.min_subtotal_paise),
     ...(c.max_discount_paise ? { max_discount: rupees(c.max_discount_paise) } : {}),
   })) };
